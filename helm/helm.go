@@ -147,6 +147,8 @@ type ReconcileResult struct {
 	// none. Empty under WriteNothing: a dry run's responses were never persisted. Nil when
 	// CollectReads is false. The objects belong to the caller and Reconcile keeps no reference to
 	// them. They hold Secret data: never log or serialize them (the field is excluded from JSON).
+	// On a pass that goes on to step 7, Reads reflects the merge's state before that Upgrade, which may
+	// still write; a caller that needs post-upgrade state must read it itself.
 	Reads          []ChildRead `json:"-"`
 	Changed        bool
 	Created        int

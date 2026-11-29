@@ -91,6 +91,8 @@ var volatileTraceAnnotations = []string{traceparentAnnotation, tracestateAnnotat
 //     target child whose post-merge Info holds server state from this pass (writeConfirmed) is
 //     returned with its object (skipped, no-op, patched, replaced or created); a child whose write
 //     failed, or that was never attempted, is absent. Empty under WriteNothing (see readsOf).
+//     On a pass that goes on to step 7, Reads reflects the merge's state before that Upgrade, which may
+//     still write; a caller that needs post-upgrade state must read it itself.
 //  7. If changed, run a real Upgrade ONCE to write the revision and run hooks
 //     with correct ordering/delete-policy (delegated to action.Upgrade rather
 //     than reimplementing hook handling). Step 5 already converged the cluster,
