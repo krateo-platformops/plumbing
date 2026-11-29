@@ -9,6 +9,20 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-11-29 — `kubeutil/event`: `APIRecorder.Event` passes the message as an argument, not as
+  Eventf's format string**: `r.kube.Eventf(..., e.Message)` handed the message to client-go's
+  `tools/events` recorder as the `note` FORMAT, and client-go runs `fmt.Sprintf(note, args...)` with no
+  args, so any `%` in a message was mangled (`%!s(MISSING)`, `%!(NOVERB)`) and the expansion is longer
+  than the source: a message already clamped to the apiserver's 1024-byte limit could exceed it and be
+  refused. Now `Eventf(..., "%s", e.Message)`. No other `Eventf`/`AnnotatedEventf` call site passes a
+  variable as the note (`ThrottledRecorder` already forwarded `"%s", message` and dedupes on the
+  formatted message, unchanged). Tests pin `%s`, `%d`, `%%`, `100%`, a lone `%` and `%!` byte-identical
+  through a fake that applies `fmt.Sprintf(note, args...)` as client-go does, a 1024-byte message
+  holding `%` staying 1024, and identical `%` messages still deduping through the throttled recorder.
+  Consumers adopt it with a bump: unstructured-runtime (pins v1.101.0), core-provider's
+  composition-dynamic-controller (through unstructured-runtime), rest-dynamic-controller
+  (oasgen-provider, pins v1.13.0).
+
 - **2026-11-29 — `managementpolicy`: reason constants for a verb the API does not declare**
   (unstructured-runtime#110 D8, Diego's decision): `Decision.Why` already returned `NotDeclared`, and
   before `ByPolicy`, so a runtime could tell the two apart per verb, but the literals to report it were
