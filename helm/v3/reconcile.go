@@ -87,6 +87,10 @@ var volatileTraceAnnotations = []string{traceparentAnnotation, tracestateAnnotat
 //     delta and NOT len(Result.Updated), both of which over-count server-owned
 //     no-op re-applies (a Namespace's apiserver-restored metadata.name, a
 //     helm-forced managed-by) and churned a revision every cycle at steady state.
+//     When UpgradeConfig.CollectReads is set, the same predicate decides ReconcileResult.Reads: every
+//     target child whose post-merge Info holds server state from this pass (writeConfirmed) is
+//     returned with its object (skipped, no-op, patched, replaced or created); a child whose write
+//     failed, or that was never attempted, is absent. Empty under WriteNothing (see readsOf).
 //  7. If changed, run a real Upgrade ONCE to write the revision and run hooks
 //     with correct ordering/delete-policy (delegated to action.Upgrade rather
 //     than reimplementing hook handling). Step 5 already converged the cluster,
@@ -537,6 +541,10 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	result.IntendedDeletions, result.IntendedDeletionsOmitted = intended.names, intended.omitted
 	result.StaleManifestVersions, result.StaleManifestVersionsOmitted = stale.names, stale.omitted
 	result.ChangedJobTemplates = jobs.templateChanged
+	// Step 6's reads, handed over. Set before every return below, so a partial apply keeps them.
+	if cfg.CollectReads {
+		result.Reads = readsOf(target)
+	}
 
 	// core-provider#403: a chart-changed template on a live Job is reported, never skipped silently.
 	// Returned before step 7, whose real upgrade would fail on the same Job. The rest of the result

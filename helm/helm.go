@@ -8,6 +8,8 @@ import (
 	"io"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 )
 
@@ -106,6 +108,18 @@ func (r *Release) GetManifest() string {
 	return r.Manifest
 }
 
+// ChildRead is one child's server state as Reconcile read or wrote it in a pass
+// (ReconcileResult.Reads).
+type ChildRead struct {
+	// GVR is the child's resource, from the mapping the render was resolved with.
+	GVR schema.GroupVersionResource
+	// Namespace is "" for a cluster-scoped kind.
+	Namespace string
+	Name      string
+	// Object is the server's state of the child. It holds Secret data when the child is a Secret.
+	Object *unstructured.Unstructured
+}
+
 // ReconcileResult reports what a Reconcile did to converge the cluster to the
 // rendered chart. Changed is true iff the live cluster was actually mutated
 // (a child was created, deleted, or patched with a non-empty diff). When
@@ -120,11 +134,25 @@ type ReconcileResult struct {
 	// DesiredStateHeld is set when UpgradeConfig.HoldDesiredStateChange kept Reconcile from applying
 	// the change DesiredStateChange names: nothing was written, and the release is as stored.
 	DesiredStateHeld bool
-	Changed          bool
-	Created          int
-	Deleted          int
-	PatchedUpdated   int
-	Release          *Release
+	// Reads carries, when UpgradeConfig.CollectReads is set, the server state this pass confirmed
+	// for each child of the render (core-provider#697). A child is in it exactly when its post-merge
+	// object holds server state from THIS pass, the predicate step 6 counts writes by
+	// (writeConfirmed: a set resourceVersion). That is a child step 4 read and left out of the merge,
+	// one helm's merge found unchanged, one it patched or replaced (the refreshed response) and one
+	// it created (the create response). Everything else is absent and the consumer must read it
+	// itself, never treat absent as healthy: a child whose patch failed (its object is still the
+	// render), one never attempted, one forbidden, a live Job kept out of the merge, and every child
+	// of a pass that took another path (a changed desired state, the retry of a failed revision, an
+	// install). A partial apply keeps the Reads of the children it did confirm; a nil result carries
+	// none. Empty under WriteNothing: a dry run's responses were never persisted. Nil when
+	// CollectReads is false. The objects belong to the caller and Reconcile keeps no reference to
+	// them. They hold Secret data: never log or serialize them (the field is excluded from JSON).
+	Reads          []ChildRead `json:"-"`
+	Changed        bool
+	Created        int
+	Deleted        int
+	PatchedUpdated int
+	Release        *Release
 	// ChangedObjects identifies the children this reconcile created, deleted or patched, as
 	// "group/version/Kind/namespace/name". The counts above say THAT something drifted;
 	// core-provider#175's open half is that nothing said WHICH child — so an operator seeing
@@ -579,6 +607,11 @@ type UpgradeConfig struct {
 	// installer-platform the same day). Falling through to the merge would not hold anything: the
 	// merge applies the request's render.
 	HoldDesiredStateChange bool `json:"-"`
+	// CollectReads makes Reconcile return, in ReconcileResult.Reads, the server state it confirmed
+	// for each child (core-provider#697), so a caller need not read them again. Default false.
+	// Reads contains Secret data, `data` included: it must not be logged or serialized, and the
+	// field is excluded from JSON for that reason.
+	CollectReads bool `json:"-"`
 	// WriteNothing makes Reconcile write NOTHING, by construction, and report what it would have
 	// written (core-provider#597: a composition whose krateo.io/management-policy withholds update
 	// must be observed, never upgraded or healed). Every client Reconcile uses is built from a copy
