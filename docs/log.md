@@ -9,6 +9,21 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-11-29 — `helm`: an opt-in `ReconcileResult.Reads` hands back each child this pass confirmed
+  from the server** (core-provider#697, step (c)): the cdc's health rollup wants the objects Reconcile
+  already read instead of its own GET per child, and `ReconcileResult` returned no bodies. New
+  `UpgradeConfig.CollectReads` (default false, `json:"-"`) makes Reconcile return `Reads []ChildRead`
+  (`GVR` from `info.Mapping.Resource`, `Namespace` `""` for a cluster-scoped kind, `Name`, and the
+  `*unstructured.Unstructured`). Membership is step 6's one predicate, `writeConfirmed` (a set
+  resourceVersion): a child step 4 read and left out of the merge, one helm found unchanged, one it
+  patched or replaced and one it created are in; a child whose patch failed, one never attempted or
+  forbidden, a live Job kept out in 5a, and an Info whose Object is not unstructured are absent, and a
+  partial apply keeps the Reads of the children it confirmed. Empty under `WriteNothing`, whose dry-run
+  responses were never persisted, and on the passes that go through helm upgrade (a changed desired
+  state, a retry of a failed revision) or an install, which run no step 6. The objects pass to the
+  caller with no copy; they hold Secret data, so the field is excluded from JSON and must not be
+  logged. The consumer reads any absent child itself and never treats absent as healthy.
+
 - **2026-11-28 — `helm`: Reconcile hands helm's three-way update only the objects whose own patch is
   non-empty** (core-provider#697, step (b)): at steady state Reconcile read each child four times per
   pass (step 4's read, then three inside helm's `UpdateThreeWayMerge`, which reads every object it is
