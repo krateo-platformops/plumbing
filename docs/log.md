@@ -9,6 +9,15 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-11-29 — `managementpolicy`: reason constants for a verb the API does not declare**
+  (unstructured-runtime#110 D8, Diego's decision): `Decision.Why` already returned `NotDeclared`, and
+  before `ByPolicy`, so a runtime could tell the two apart per verb, but the literals to report it were
+  missing. New `ReasonCreateNotDeclared = "CreateNotDeclared"` (Ready=False, failed),
+  `ReasonUpdateNotDeclared = "UpdateNotDeclared"` (Ready=True) and
+  `EventDeleteNotDeclared = "DeleteNotDeclared"` (Warning event; the external resource is kept, as
+  under orphan), mirroring D4. The API's author owns the outcome, not the object's annotation. Tests
+  pin every reason literal and that `NotDeclared` wins over a policy that also forbids the verb.
+
 - **2026-11-29 — `helm`: an opt-in `ReconcileResult.Reads` hands back each child this pass confirmed
   from the server** (core-provider#697, step (c)): the cdc's health rollup wants the objects Reconcile
   already read instead of its own GET per child, and `ReconcileResult` returned no bodies. New

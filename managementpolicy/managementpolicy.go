@@ -52,6 +52,18 @@ const (
 	// EventAbsentUnderPolicy (a Warning event): an absent resource under an observe-only policy. It is
 	// NOT the generic observe-error event reason (unstructured-runtime v1.28.1).
 	EventAbsentUnderPolicy = "ExternalResourceAbsentUnderPolicy"
+	// ReasonCreateNotDeclared (Ready=False, verdict failed): the external resource is absent and its API
+	// declares no create verb (D8). Unlike ReasonCreateWithheld, no annotation on the object can change
+	// it: only the API's author can, by declaring the verb. Decision.Why(Create) is NotDeclared.
+	ReasonCreateNotDeclared = "CreateNotDeclared"
+	// ReasonUpdateNotDeclared (Ready=True): the resource exists and works, but drift (or a new version)
+	// is not applied because its API declares no update verb (D8). Only the API's author can change it,
+	// not the object's annotation. Decision.Why(Update) is NotDeclared.
+	ReasonUpdateNotDeclared = "UpdateNotDeclared"
+	// EventDeleteNotDeclared (a Warning event): on deletion, the API declares no delete verb (D8), so the
+	// external resource is KEPT (orphaned), as deletion-policy orphan does. Only the API's author can
+	// change it, not the object's annotation. Decision.Why(Delete) is NotDeclared.
+	EventDeleteNotDeclared = "DeleteNotDeclared"
 )
 
 // The annotation keys this package reads.
