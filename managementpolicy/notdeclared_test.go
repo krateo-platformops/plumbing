@@ -69,3 +69,30 @@ func TestDecision_NilDeclaredNeverNotDeclared(t *testing.T) {
 		}
 	}
 }
+
+// NotDeclared also wins over the deletion policy: orphan, or an unrecognised value, cannot turn a
+// verb that does not exist into ByDeletionPolicy. Declared, the same annotation is ByDeletionPolicy.
+func TestDecision_NotDeclaredWinsOverDeletionPolicy(t *testing.T) {
+	for _, dp := range []string{"orphan", "orphaned"} {
+		ann := map[string]string{DeletionAnnotationKey: dp}
+		if got := For(ann, []Verb{Observe}).Why(Delete); got != NotDeclared {
+			t.Errorf("deletion-policy %q, declared [observe]: Why(Delete) = %q, want NotDeclared", dp, got)
+		}
+		if got := For(ann, []Verb{Observe, Delete}).Why(Delete); got != ByDeletionPolicy {
+			t.Errorf("deletion-policy %q, declared [observe delete]: Why(Delete) = %q, want ByDeletionPolicy", dp, got)
+		}
+	}
+}
+
+// An API that declares no verb at all (empty, non-nil) is not the same as no verb information.
+func TestDecision_EmptyDeclaredWithholdsEveryWrite(t *testing.T) {
+	d := For(map[string]string{}, []Verb{})
+	for _, v := range []Verb{Create, Update, Delete} {
+		if got := d.Why(v); got != NotDeclared {
+			t.Errorf("Why(%s) = %q, want NotDeclared", v, got)
+		}
+	}
+	if got := d.Why(Observe); got != NotWithheld {
+		t.Errorf("Why(Observe) = %q, want NotWithheld", got)
+	}
+}
