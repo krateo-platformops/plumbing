@@ -89,8 +89,11 @@ func NewAPIRecorder(r record.EventRecorder) *APIRecorder {
 }
 
 // Event records the supplied event.
+//
+// The message is passed as an argument to a constant "%s" format: Eventf runs
+// fmt.Sprintf(note, args...), so passing it as the note would expand any "%" in it.
 func (r *APIRecorder) Event(obj runtime.Object, e Event) {
-	r.kube.Eventf(obj, e.Related, string(e.Type), string(e.Reason), string(e.Action), e.Message)
+	r.kube.Eventf(obj, e.Related, string(e.Type), string(e.Reason), string(e.Action), "%s", e.Message)
 }
 
 // A NopRecorder does nothing.
