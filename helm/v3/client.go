@@ -202,9 +202,24 @@ func WithCachedClients(cc *CachedClients) ClientOption {
 
 // WithCRDInformer enables automatic discovery cache invalidation when CustomResourceDefinitions change.
 // This is useful for applications that need to handle dynamic CRD registration.
-// The informer will start watching CRDs and reset the discovery cache on Add, Update, or Delete events.
-func WithCRDInformer(cfg *rest.Config, resyncTime time.Duration) ClientOption {
+// The informer will start watching CRDs and reset the discovery cache on Add, Delete, a spec change,
+// or a change in a CRD's served state (Established / NamesAccepted status, acceptedNames,
+// storedVersions).
+//
+// also are further caches the same informer resets, after the RESTMapper, on the same events, so a
+// caller with a second cache of its own does not need a duplicate CRD informer. Every Reset runs on
+// the informer's goroutine and must be safe concurrently with the caller's own use of the cache. A nil
+// entry is refused here, at construction, with an error. Also a variadic final parameter rather than a
+// separate option: the informer starts inside this option, so an option applied later would be missed.
+// Existing WithCRDInformer(cfg, d) calls compile unchanged.
+func WithCRDInformer(cfg *rest.Config, resyncTime time.Duration, also ...interface{ Reset() }) ClientOption {
 	return func(c *client) error {
+		for i, inv := range also {
+			if isNilInvalidator(inv) {
+				return fmt.Errorf("WithCRDInformer: invalidator %d is nil", i)
+			}
+		}
+
 		// Create cached clients if not already created
 		if c.cachedClients == nil {
 			cachedClients, err := NewCachedClients(cfg)
@@ -225,7 +240,7 @@ func WithCRDInformer(cfg *rest.Config, resyncTime time.Duration) ClientOption {
 			return fmt.Errorf("failed to create API extensions client: %w", err)
 		}
 
-		crdInformer := NewCRDInformer(resyncTime, apiExtCli, c.cachedClients.mapper, c.debugLog)
+		crdInformer := NewCRDInformer(resyncTime, apiExtCli, invalidatorSet(append([]interface{ Reset() }{c.cachedClients.mapper}, also...)), c.debugLog)
 		if err := crdInformer.Start(ctx); err != nil {
 			cancel()
 			return fmt.Errorf("failed to start CRD informer: %w", err)

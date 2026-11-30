@@ -9,6 +9,21 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-11-30 — `helm/v3`: `WithCRDInformer` resets further caches, and fires when a CRD's served state
+  changes, not only its spec**: chart-inspector (core-provider monorepo, PR #731) adds a process-level
+  HTTP discovery cache that must be invalidated on CRD changes; the only way to do that was a second,
+  duplicate CRD informer next to the one `WithCRDInformer` already runs for the RESTMapper. Now
+  `WithCRDInformer(cfg, d, also ...interface{ Reset() })` resets the mapper and then each `also` entry
+  on the same events (variadic, so existing calls compile; a nil entry is refused at construction; a
+  separate option was rejected because the informer starts while options are still being applied).
+  `NewCRDInformer`'s signature is unchanged. A CRD is usually Added before it is Established, so a reset
+  on Add can run before discovery serves the group and a cache that refills in between stays stale: an
+  Update now also resets when the status of the `Established` or `NamesAccepted` condition,
+  `status.acceptedNames` or `status.storedVersions` changed (not `lastTransitionTime`/`message`, and a
+  resync Update with identical objects still resets nothing). A `cache.DeletedFinalStateUnknown` delete
+  still resets and now logs the tombstone key. Consumers: chart-inspector (core-provider) is the only
+  caller of `WithCRDInformer` in the krateo-platformops repos checked; it adopts the variadic with a bump.
+
 - **2026-11-29 — `kubeutil/event`: `APIRecorder.Event` passes the message as an argument, not as
   Eventf's format string**: `r.kube.Eventf(..., e.Message)` handed the message to client-go's
   `tools/events` recorder as the `note` FORMAT, and client-go runs `fmt.Sprintf(note, args...)` with no
