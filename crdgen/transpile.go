@@ -29,7 +29,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	"sigs.k8s.io/yaml"
 
 	"github.com/krateo-platformops/plumbing/crdgen/schemas"
 )
@@ -162,7 +161,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 			refusalAttribution(verdicts...), err)
 	}
 
-	out, err := yaml.Marshal(crd)
+	out, err := marshalManifest(crd)
 	if err != nil {
 		return nil, tr.warnings, fmt.Errorf("marshalling CRD: %w", err)
 	}
