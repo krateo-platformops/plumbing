@@ -679,26 +679,41 @@ func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name, text string) error {
 	return nil
 }
 
-// dropEmptyLine removes the line `key:` (or `key: null`, `key: ~`, `key: {}`, each with an
-// optional trailing comment) whose value v is null or an empty flow mapping. A comment line
-// that follows it is not part of the entry and stays. A layout it cannot recognise as exactly
-// one such line is refused, as replaceNullEntry refuses it.
+// dropEmptyLine removes the line of the entry `key: value` whose value v is a null scalar or
+// an empty flow mapping, however it is spelled (`key:`, `null`, `~`, `!!null`, `{}`,
+// `!!map {}`, with or without a trailing comment): the parser has already resolved the value,
+// so the decision is structural. It removes the line when the key begins its line, the value
+// is on that same line (or is the implicit empty value), and no following line is indented
+// deeper than the key before the next sibling. A comment line that follows is not part of
+// the entry and stays. It refuses only a value that spans more lines (`key:` with the value on
+// the next line, a flow mapping split over lines), which it cannot remove exactly.
 func (c *spliceDoc) dropEmptyLine(k *yaml.Node, name string, v *yaml.Node) error {
-	line := c.lineText(k.Line)
-	rest, ok := strings.CutPrefix(strings.TrimLeft(line, " "), name+":")
-	if !ok {
-		return fmt.Errorf("line %d: %q is not written as a plain key", k.Line, name)
+	refuse := func(why string) error {
+		return fmt.Errorf("line %d: the empty value of %q %s", k.Line, name, why)
 	}
-	if i := strings.Index(rest, " #"); i >= 0 {
-		rest = rest[:i]
+	if indentOf(c.lineText(k.Line)) != k.Column-1 {
+		return refuse("is not on a line the key begins")
 	}
-	switch strings.TrimSpace(rest) {
-	case "", "null", "~", "Null", "NULL", "{}":
-	default:
-		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
+	if v.Line != k.Line {
+		return refuse("is not on the key's line")
 	}
-	if v.Kind == yaml.MappingNode && !isFlow(v) {
-		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
+	if v.Kind == yaml.MappingNode {
+		lineEnd := c.offset(k.Line + 1)
+		start := c.position(v)
+		br := bytes.IndexByte(c.text[start:lineEnd], '{')
+		if br < 0 {
+			return refuse("is not a flow mapping on the key's line")
+		}
+		end, err := scanFlow(c.text, start+br)
+		if err != nil || end > lineEnd {
+			return refuse("is a flow mapping that spans several lines")
+		}
+	}
+	for l := k.Line + 1; l < c.bound[v]; l++ {
+		t := c.lineText(l)
+		if !blank(t) && !commentOnly(t) && indentOf(t) > k.Column-1 {
+			return refuse("is continued on the following lines")
+		}
 	}
 	c.add(c.offset(k.Line), c.offset(k.Line+1), "")
 	return nil

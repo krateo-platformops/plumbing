@@ -71,6 +71,9 @@ func TestRun_NullTopLevelAnnotationsIsDroppedAsV1160DidIt(t *testing.T) {
 		{"null with comment", "  annotations: null # from values"},
 		{"tilde with comment", "  annotations: ~ # from values"},
 		// v1.116.0 dropped an empty annotations map too (measured), so this row matches it.
+		{"tagged null", "  annotations: !!null"},
+		{"tagged null with comment", "  annotations: !!null # from values"},
+		{"tagged empty map", "  annotations: !!map {}"},
 		{"empty flow map", "  annotations: {}"},
 		{"empty flow map with comment", "  annotations: {} # from values"},
 	} {
@@ -213,11 +216,21 @@ func TestRun_NullTopLevelLabelsIsFilled(t *testing.T) {
 	}
 }
 
-// An annotations layout the drop cannot place exactly is refused, not guessed at.
-func TestRun_NullTopLevelAnnotationsUnplaceableLayoutFailsClosed(t *testing.T) {
-	const in = "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations: !!null\n"
-	if out, err := bytesTestPostRender().Run(bytes.NewBufferString(in)); err == nil {
-		t.Fatalf("expected an error, got\n%s", out.String())
+// A value that spans more lines than the key's own cannot be removed exactly, so it is refused
+// (the parser accepts all of these as a null or an empty map).
+func TestRun_NullTopLevelAnnotationsOnSeveralLinesIsRefused(t *testing.T) {
+	for _, tc := range []struct{ name, annotations string }{
+		{"value on the next line", "  annotations:\n    null\n"},
+		{"tilde on the next line", "  annotations:\n    ~\n"},
+		{"flow map split over lines", "  annotations: {\n  }\n"},
+		{"flow map split after a tag", "  annotations: !!map {\n  }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n" + tc.annotations + "spec: {}\n"
+			if out, err := bytesTestPostRender().Run(bytes.NewBufferString(in)); err == nil {
+				t.Fatalf("expected an error, got\n%s", out.String())
+			}
+		})
 	}
 }
 
@@ -229,6 +242,8 @@ func TestRun_NullTopLevelAnnotationsIdempotent(t *testing.T) {
 		strings.Replace(nullAnnotationsService, "%s", "  annotations: null # c", 1),
 		strings.Replace(nullAnnotationsService, "%s", "  annotations: {}", 1),
 		"apiVersion: v1\nkind: Service\nmetadata: {name: a, annotations: null}\n",
+		strings.Replace(nullAnnotationsService, "%s", "  annotations: !!null", 1),
+		strings.Replace(nullAnnotationsService, "%s", "  annotations: !!map {}", 1),
 		"apiVersion: composition.krateo.io/v1\nkind: Thing\nmetadata:\n  name: a\n  annotations:\nspec: {}\n",
 	}
 	for _, withTP := range []bool{false, true} {
