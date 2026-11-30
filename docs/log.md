@@ -9,6 +9,28 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-11-30 — `helm/utils`: `LabelsPostRender.Run` no longer round-trips the manifest through kyaml,
+  so folded and block scalars reach the cluster as the chart wrote them**: `Run` parsed every rendered
+  document with `kio.FromBytes` and re-serialised it with `kio.StringAll` to add the krateo labels; that
+  round trip is not idempotent for folded and block scalars and inserts blank lines into them (blank
+  lines after 1-4 trips on raw Helm 3 output: 1,1,2,2 for incident-provider-crd, 23,23,44,44 for portal;
+  kyaml 0.20.1 and 0.21.2 alike), so the cdc applied objects whose jq filters, CEL rules and embedded
+  templates differed from the chart (core-provider#734). `Run` now parses with yaml.v3 only to locate
+  `metadata.labels` / `metadata.annotations` and edits those lines in the original bytes: a label already
+  present is overwritten in place, the others are appended, a missing `labels`/`annotations`/`metadata`
+  is added, and every other byte, the `---` separators and the `# Source:` lines included, is the byte
+  Helm rendered. Only a node written in flow style (`labels: {a: b}`) is re-encoded, and a flow node
+  cannot hold a block scalar. Every edited document is parsed again and must equal the original plus
+  exactly the intended entries, otherwise `Run` returns an error and the input, never a manifest it is
+  not sure of. Which objects get which labels is unchanged (all eight labels on every document; the
+  traceparent/tracestate annotations only on `*.krateo.io` apiVersions); differences: the label keys are
+  written in a fixed order, not sorted; empty and comment-only documents are kept, not dropped; a `null`
+  `annotations:` the chart rendered is kept, not dropped. **Churn on the first reconcile after a cdc
+  bump**: every object whose block scalars carried the inserted blank lines changes (a ConfigMap's
+  checksum moves, so pods may restart); 125 of 2172 documents in 22 of the 87 pinned charts at default
+  values (PR body has the per-chart table); when to roll it is core-provider's and Diego's call.
+  Consumer: core-provider only (census of 70 repos, 2026-11-30). Root module, so a minor version.
+
 - **2026-11-30 — `helm/v3`: `WithCRDInformer` resets further caches, and fires when a CRD's served state
   changes, not only its spec**: chart-inspector (core-provider monorepo, PR #731) adds a process-level
   HTTP discovery cache that must be invalidated on CRD changes; the only way to do that was a second,
