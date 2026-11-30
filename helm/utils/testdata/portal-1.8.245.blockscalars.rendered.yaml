@@ -1,0 +1,1040 @@
+# Origin: chart portal 1.8.245, rendered with Helm 3.20.2 at default values, no post-renderer.
+# Trimmed to whole documents, none edited: the RESTActions whose folded and block scalars the
+# kyaml round trip grew (jq filters) plus one ordinary Button as a control. Roles, bindings, Secrets
+# and the rest of the chart are deliberately left out.
+---
+# Source: portal/templates/button.new-composition.yaml
+kind: Button
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: new-composition
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  
+  keyExtras: [namespace]
+  widgetData:
+    
+    
+    label: Create composition
+    type: primary
+    icon: fa-plus
+    
+    
+    
+    clickActionId: new-composition-nav
+    actions:
+      navigate:
+        - id: new-composition-nav
+          path: /blueprints
+          type: navigate
+  resourcesRefs:
+    items: []
+---
+# Source: portal/templates/restaction.blueprint-palette.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: blueprint-palette
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  api:
+    
+    
+    
+    
+    
+    
+    - name: crds
+      path: /apis/apiextensions.k8s.io/v1/customresourcedefinitions
+      verb: GET
+      continueOnError: true
+      errorKey: crdsError
+      filter: >
+        [.crds.items[]?
+         | select(.spec.group as $g | ["composition.krateo.io","widgets.templates.krateo.io","templates.krateo.io","core.krateo.io"] | index($g) | not)
+         | ((([.spec.versions[] | select(.served and .storage)])[0]) // (([.spec.versions[] | select(.served)])[0])) as $v
+         | select($v != null)
+         | {group: .spec.group, kind: .spec.names.kind, plural: .spec.names.plural, version: $v.name, scope: .spec.scope,
+            owner: (.metadata.annotations["krateo.io/owned-by-restdefinition"] // .metadata.labels["krateo.io/composition-name"] // null),
+            statusFields: (($v.schema.openAPIV3Schema.properties.status.properties // {}) | keys),
+            conditions: ($v.schema.openAPIV3Schema.properties.status.properties.conditions != null)}]
+    
+    
+    - name: compdefs
+      path: /apis/core.krateo.io/v1alpha1/compositiondefinitions
+      verb: GET
+      continueOnError: true
+      errorKey: compdefsError
+      filter: >
+        [.compdefs.items[]? | select((.status.kind//"")!="" and (.status.apiVersion//"")!="" and (.status.resource//"")!="")
+         | {name: .metadata.name, namespace: .metadata.namespace, kind: .status.kind, apiVersion: .status.apiVersion,
+            plural: .status.resource, chartVersion: (.spec.chart.version // ""),
+            projects: [(.spec.statusDataTemplate // [])[] | .forPath]}]
+    
+    
+    
+    
+    
+    - name: running
+      dependsOn:
+        name: compdefs
+        iterator: '[ ((.compdefs // []) | unique_by([(.apiVersion | split("/"))[0], .plural]))[] | select((.apiVersion // "") | test("^[^/]+/[^/]+$")) | . + ((.apiVersion | split("/")) as $p | { group: $p[0], version: $p[1] }) ]'
+      
+      path: ${ "/apis/" + .group + "/" + .version + "/" + .plural }
+      verb: GET
+      continueOnError: true
+      errorKey: runningError
+      filter: >
+        [.running.items[]? | {cd: (.metadata.labels["krateo.io/composition-definition-name"] // ""),
+                              cdNs: (.metadata.labels["krateo.io/composition-definition-namespace"] // "")}]
+    
+    
+    - name: mayListCrds
+      path: /apis/authorization.k8s.io/v1/selfsubjectaccessreviews
+      verb: POST
+      headers:
+        - 'Content-Type: application/json'
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: mayListCrdsError
+      payload: '{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"group":"apiextensions.k8s.io","resource":"customresourcedefinitions","verb":"list"}}}'
+      filter: >
+        {allowed: (.mayListCrds.status.allowed == true), evaluated: ((.mayListCrds.status // null) != null)}
+    - name: mayListCompdefs
+      path: /apis/authorization.k8s.io/v1/selfsubjectaccessreviews
+      verb: POST
+      headers:
+        - 'Content-Type: application/json'
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: mayListCompdefsError
+      payload: '{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"group":"core.krateo.io","resource":"compositiondefinitions","verb":"list"}}}'
+      filter: >
+        {allowed: (.mayListCompdefs.status.allowed == true), evaluated: ((.mayListCompdefs.status // null) != null)}
+  
+  
+  
+  
+  
+  filter: >
+    def firstErr($e): (($e // []) | map(if type == "object" then . else {message: tostring} end) | .[0]) // {}
+      | {code: (.code // 0), reason: (.reason // ""), message: (.message // "")};
+    def refused($p): ($p // {}) | ((.evaluated == true) and (.allowed != true));
+    def unchecked($p; $list): ((($p // {}).evaluated != true) and ((($list // []) | length) == 0));
+    def forbidden($what): {code: 403, reason: "Forbidden",
+      message: ("you may not list " + $what + " across the cluster (SelfSubjectAccessReview: allowed=false)")};
+    def uncheckable($what; $e): firstErr($e) as $f
+      | $f + {message: ("could not check that you may list " + $what + " across the cluster (SelfSubjectAccessReview: "
+          + (if $f.code > 0 then ($f.code | tostring) + " " + $f.reason elif $f.message != "" then $f.message else "no answer" end)
+          + "), so an empty list is not shown as none")};
+    { custom: (if ((.crdsError // []) | length) > 0 then {error: firstErr(.crdsError)}
+               elif refused(.mayListCrds) then {error: forbidden("customresourcedefinitions.apiextensions.k8s.io")}
+               elif unchecked(.mayListCrds; .crds) then {error: uncheckable("customresourcedefinitions.apiextensions.k8s.io"; .mayListCrdsError)}
+               else {kinds: (.crds // [])} end),
+      compositions: (if ((.compdefsError // []) | length) > 0 then {error: firstErr(.compdefsError)}
+                     elif refused(.mayListCompdefs) then {error: forbidden("compositiondefinitions.core.krateo.io")}
+                     elif unchecked(.mayListCompdefs; .compdefs) then {error: uncheckable("compositiondefinitions.core.krateo.io"; .mayListCompdefsError)}
+                     else {items: [ (.compdefs // [])[] as $c
+                                    | $c + {running: ([ (.running // [])[] | select(.cd == $c.name and .cdNs == $c.namespace) ] | length)} ]} end),
+      runningPartial: (((.runningError // []) | length) > 0) }
+---
+# Source: portal/templates/restaction.blueprint-render-draft.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: blueprint-render-draft
+  namespace: ns-test
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  api:
+    
+    
+    - name: draft
+      dependsOn:
+        name: ""
+        iterator: '[ { namespace: ((.namespace // "") | tostring), name: ((.name // "") | tostring) } | select(.namespace != "" and .name != "") ]'
+      path: ${ "/api/v1/namespaces/" + .namespace + "/configmaps/" + .name }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: draftError
+    
+    
+    
+    - name: render
+      dependsOn:
+        name: draft
+        iterator: '[ select(((try (.draft.data["chart.json"] | fromjson) catch null) | if type == "object" then (.rawTemplates | type) else "null" end) == "object") ]'
+      endpointRef:
+        name: blueprint-render-endpoint
+        namespace: ns-test
+      path: /render
+      verb: POST
+      headers:
+        - 'Content-Type: application/json'
+      continueOnError: true
+      errorKey: renderError
+      
+      
+      
+      payload: |-
+        ${ ((try (.draft.data["chart.json"] | fromjson) catch null) // {}) as $c
+           | (($c.rawTemplates // null) | if type == "object" and length > 0 then { rawTemplates: . } else {} end)
+             + { values: (($c.values // {}) | if type == "object" then . else {} end) }
+             + (($c.lookupStubs // null) | if type == "array" and length > 0 then { lookupStubs: . } else {} end)
+           | tojson }
+  
+  
+  filter: |
+    (((.namespace // "") != "") and ((.name // "") != "")) as $named
+    | ((try (.draft.data["chart.json"] | fromjson) catch null) // null) as $chart
+    | (if ($named | not) then "no draft named — provide the ConfigMap's namespace and name"
+       elif (.draftError != null) then ("the draft chart could not be read: " + ((.draftError.message? // .draftError) | tostring))
+       elif (($chart.rawTemplates // null) | type) != "object" then "the draft ConfigMap holds no chart (data[\"chart.json\"].rawTemplates)"
+       else "" end) as $argErr
+    | (.render // {}) as $r
+    | ((($r.error // "") | tostring) as $svc
+       | if $svc != "" then $svc
+         elif (.renderError != null) then (.renderError | tostring)
+         else "" end) as $svcErr
+    | (if $argErr != "" then $argErr else $svcErr end) as $err
+    | ([ ($r.objects // [])[]
+         | { apiVersion: (.apiVersion // ""),
+             kind: (.kind // "Object"),
+             name: (.name // ""),
+             namespace: (.namespace // ""),
+             yaml: (.yaml // "") } ]) as $objects
+    | ({ objects: (if $err != "" then [] else $objects end) }
+       + (if $err != "" then { error: $err } else {} end)
+       + (if ($err == "") and ($r.valuesSchema != null) then { valuesSchema: $r.valuesSchema } else {} end)
+       + (if ($err == "") and (($r.lookups // null) | type) == "array" then { lookups: $r.lookups } else {} end))
+---
+# Source: portal/templates/restaction.blueprint-render.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: blueprint-render
+  namespace: ns-test
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  api:
+    
+    
+    
+    
+    
+    
+    
+    - name: render
+      endpointRef:
+        name: blueprint-render-endpoint
+        namespace: ns-test
+      path: /render
+      verb: POST
+      headers:
+        - 'Content-Type: application/json'
+      continueOnError: true
+      errorKey: renderError
+      payload: |-
+        ${ (.chart // null) as $chart
+           | (.rawTemplates // null) as $raw
+           | ((.values // {}) | if type == "object" then . else {} end) as $vals
+           | (if ($raw | type) == "object" and (($raw | length) > 0) and ($chart == null)
+                then { rawTemplates: $raw }
+              elif ($chart | type) == "object" and (($chart.url // "") != "")
+                then { chart: ({ url: $chart.url }
+                                + (if ($chart.repo // "") != "" then { repo: $chart.repo } else {} end)
+                                + (if ($chart.version // "") != "" then { version: $chart.version } else {} end)) }
+                else {} end) as $src
+           | ($src
+              + { values: $vals }
+              + (if (.releaseName // "") != "" then { releaseName: .releaseName } else {} end)
+              + (if (.namespace // "") != "" then { namespace: .namespace } else {} end)
+              + (if ((.lookupStubs // null) | type) == "array" and ((.lookupStubs | length) > 0)
+                   then { lookupStubs: .lookupStubs } else {} end))
+           | tojson }
+  
+  
+  
+  
+  
+  
+  filter: |
+    (.chart // null) as $chart
+    | (.rawTemplates // null) as $raw
+    | (($chart != null) and (($chart.url // "") != "")) as $hasChart
+    | (($raw | type) == "object" and (($raw | length) > 0)) as $hasRaw
+    | (if ($hasChart and $hasRaw) then "provide EXACTLY ONE chart source — chart{url,...} or rawTemplates, not both"
+       elif ((($hasChart | not)) and (($hasRaw | not))) then "no chart source — provide chart{url,version?,repo?} or rawTemplates{path:content}"
+       else "" end) as $argErr
+    | (.render // {}) as $r
+    | ((($r.error // "") | tostring) as $svc
+       | if $svc != "" then $svc
+         elif (.renderError != null) then (.renderError | tostring)
+         else "" end) as $svcErr
+    | (if $argErr != "" then $argErr else $svcErr end) as $err
+    | ([ ($r.objects // [])[]
+         | { apiVersion: (.apiVersion // ""),
+             kind: (.kind // "Object"),
+             name: (.name // ""),
+             namespace: (.namespace // ""),
+             yaml: (.yaml // "") } ]) as $objects
+    | ({ objects: (if $err != "" then [] else $objects end) }
+       + (if $err != "" then { error: $err } else {} end)
+       + (if ($err == "") and ($r.valuesSchema != null) then { valuesSchema: $r.valuesSchema } else {} end)
+       + (if ($err == "") and (($r.lookups // null) | type) == "array" then { lookups: $r.lookups } else {} end))
+---
+# Source: portal/templates/restaction.blueprints-cards.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: blueprints-cards
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  api:
+    - name: compdefs
+      path: /apis/core.krateo.io/v1alpha1/compositiondefinitions
+      verb: GET
+      continueOnError: true
+      errorKey: compdefsError
+      userAccessFilter:
+        verb: list
+        group: core.krateo.io
+        resource: compositiondefinitions
+        namespaceFrom: .metadata.namespace
+      
+      filter: >
+        def cdReadyVerdict: {"Available": "healthy", "ScaledToZero": "healthy", "Creating": "converging", "Unavailable": "failed", "RemoteChartUnreachable": "failed", "SchemaDefaultContradiction": "failed", "ValuesSchemaMissing": "failed", "DerivedNameTooLong": "failed", "Deleting": "converging", "NotObserved": "unevaluated", "CreateWithheldByPolicy": "failed", "UpdateWithheldByPolicy": "healthy"}; def cdSyncedPaused: ["ReconcilePaused"]; def cdWithMessage($x): ($x.reason // "") + (if ($x.message // "") != "" then " · " + $x.message else "" end); def cdState: (. // []) as $c | ([ $c[]? | select(.type == "Ready") ][0] // {}) as $r | ([ $c[]? | select(.type == "Synced") ][0] // {}) as $s | (cdReadyVerdict[$r.reason // ""] // (if $r.status == "False" then "failed" elif $r.status == "True" then "healthy" elif $r == {} then "converging" else "unevaluated" end)) as $v | (if $s.status == "False" and (cdSyncedPaused | index($s.reason // "")) != null then "paused" elif $v == "failed" then "failed" elif $s.status == "False" and $r.status == "True" then "drift" elif $s.status == "False" then "failed" elif $r.status == "True" then "ready" elif $v == "converging" then "installing" else "unobserved" end) as $st | {state: $st, reason: (if $st == "paused" then "Paused" + (if ($r.reason // "") != "" then " · Ready: " + $r.reason else "" end) elif $st == "failed" and $v == "failed" then cdWithMessage($r) elif $st == "failed" or $st == "drift" then cdWithMessage($s) else ($r.reason // "") end)};
+        ([ .compdefs.items[]? | (.metadata.labels // {})["krateo.io/composition-kind"] // "" | select(. != "") ] | unique) as $creators
+        | [.compdefs.items[]?
+         | (.status.conditions | cdState) as $st
+         | ((((.metadata.labels // {})["krateo.io/composition-kind"] // "") != "")
+            or ((.status.kind // "") as $k | $k != "" and any($creators[]; . == $k))) as $platform
+         | {
+             apiVersion,
+             kind,
+             metadata: {
+               name: .metadata.name,
+               namespace: .metadata.namespace,
+               uid: .metadata.uid,
+               creationTimestamp: .metadata.creationTimestamp,
+               labels: .metadata.labels
+             },
+             version: (.spec.chart.version // ""),
+             chart: (.spec.chart.url // ""),
+             provisions: (.status.kind // .status.managed.kind // ""),
+             readyState: (if $st.state == "drift" then "failed" else $st.state end),
+             readyReason: $st.reason,
+             readyIcon: {"ready": "", "failed": "fa-circle-xmark", "drift": "fa-circle-xmark", "installing": "fa-clock", "paused": "fa-circle-pause", "unobserved": "fa-clock"}[$st.state],
+             readyColor: {"ready": "", "failed": "red", "drift": "red", "installing": "orange", "paused": "gray", "unobserved": "orange"}[$st.state],
+             origin: (if $platform then "platform" else "added" end),
+             originTag: (if $platform then "" else "Added" end)
+           }]
+  
+  
+  
+  
+  
+  
+  filter: >
+    def errmsg: (if type == "array" then .[0] else . end) | if type == "object" then (.message // .reason // tojson) elif type == "string" then . else tojson end;
+    def cap($n): if length > $n then (.[0:($n - 1)] + "…") else . end;
+    def qs($p): [ $p[] | select(.[1] != "") | .[0] + "=" + (.[1] | @uri) ] | join("&") | if . == "" then "" else . + "&" end;
+    ((.origin // "") | tostring | ascii_downcase | if . == "platform" or . == "added" then . else "all" end) as $sel
+    | ((.q // "") | ascii_downcase) as $q
+    | ((.projects // "") | split(",") | map(select(. != ""))) as $projects
+    | [["q", ((.q // "") | tostring)], ["projects", ((.projects // "") | tostring)]] as $carry
+    | ((.compdefsError // null) | if . == null or . == [] or . == "" then "" else (errmsg | cap(300)) end) as $readError
+    | ((.compdefs // []) | sort_by(.metadata.name // "")) as $all
+    | ($all
+        | map(select(($q == "" or ((.metadata.name // "") | ascii_downcase | contains($q)) or ((.provisions // "") | ascii_downcase | contains($q)))
+            and (($projects | length) == 0 or (([.metadata.namespace] - $projects) | length == 0))))) as $others
+    | ($others | map(select($sel == "all" or .origin == $sel))) as $cards
+    | {"platform": "Platform", "added": "Added"} as $originLabel
+    | ([ (if $sel != "all" then "origin " + $originLabel[$sel] else empty end),
+         (if ($projects | length) > 0 then ("namespace" + (if ($projects | length) > 1 then "s " else " " end) + ($projects | join(", "))) else empty end),
+         (if $q != "" then "name or kind matching \"" + ((.q // "") | tostring | cap(60)) + "\"" else empty end) ] | join("; ")) as $view
+    | ([ $cards[] | select(.readyState == "failed") ]) as $failing
+    | (def n($st): [ $cards[] | select(.readyState == $st) ] | length; {ready: n("ready"), installing: n("installing"), paused: n("paused"), unobserved: n("unobserved")}) as $n
+    | (if $readError != "" and ($all | length) == 0 then
+         "The blueprints on this platform could not be read (" + $readError + "). Explain what that error means and what to check."
+       elif ($cards | length) == 0 then
+         (if $view != "" then "No installed blueprint is in view (" + $view + "); " + (($all | length) | tostring) + (if ($all | length) == 1 then " is" else " are" end) + " installed outside it. Tell me whether that is expected."
+          else "No blueprint is installed on this platform yet. Explain how a blueprint is installed from the Marketplace and what it lets me create." end)
+       else
+         "Review the blueprints installed on this platform" + (if $view != "" then " (" + $view + ")" else "" end) + ": "
+         + ($cards | length | tostring) + (if ($cards | length) == 1 then " blueprint — " else " blueprints — " end)
+         + ($n.ready | tostring) + " ready, "
+         + ($failing | length | tostring) + " failing to reconcile"
+         + (if ($failing | length) > 0 then " (" + ($failing | .[0:8] | map((.metadata.name // "") + " · " + (.metadata.namespace // "") + " — " + (if (.readyReason // "") != "" then (.readyReason | cap(200)) else "Synced=False" end)) | join("; ")) + ")" else "" end)
+         + ", " + ($n.installing | tostring) + " still installing"
+         + (if $n.paused > 0 then ", " + ($n.paused | tostring) + " paused" else "" end)
+         + (if $n.unobserved > 0 then ", " + ($n.unobserved | tostring) + " not observed by core-provider" else "" end) + "."
+         + (if ($failing | length) > 0 then " Explain what the failing ones are stuck on and how to fix them."
+            else " None is failing to reconcile. Tell me whether any still installing looks stuck, and what each blueprint lets me create." end)
+       end
+       + (if $readError != "" and ($all | length) > 0 then " Part of the list could not be read (" + $readError + "), so this may not be all of them." else "" end)) as $prompt
+    | {
+        selectedOrigin: $sel,
+        cards: $cards,
+        origins: [ {key: "all", label: "All"}, {key: "platform", label: "Platform"}, {key: "added", label: "Added"} ]
+          | map(.key as $k | {label: .label,
+                count: ($others | map(select($k == "all" or .origin == $k)) | length),
+                active: ($k == $sel),
+                route: (qs([["origin", (if $k == "all" then "" else $k end)]] + $carry) | rtrimstr("&") | if . == "" then "/blueprints" else "/blueprints?" + . end)}),
+        readError: $readError,
+        askHref: ("/blueprints?" + qs([["origin", (if $sel == "all" then "" else $sel end)]] + $carry) + "ask=" + ($prompt | @uri))
+      }
+---
+# Source: portal/templates/restaction.compositions-list.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: compositions-list
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  api:
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  - name: crds
+    path: /apis/core.krateo.io/v1alpha1/compositiondefinitions
+    verb: GET
+    userAccessFilter:
+      verb: list
+      group: core.krateo.io
+      resource: compositiondefinitions
+      namespaceFrom: .metadata.namespace
+    filter: "[.crds.items[]? | select(.status.resource != null and .status.apiVersion != null) | {plural: .status.resource, version: (.status.apiVersion | split(\"/\")[1])}] | unique"
+    continueOnError: true
+    errorKey: crdsError
+  - name: allCompositions
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    dependsOn:
+      name: crds
+      iterator: ".crds"
+    path: ${ "/apis/composition.krateo.io/" + (.version) + "/" + (.plural) }
+    verb: GET
+    continueOnError: true
+    errorKey: allCompositionsError
+    userAccessFilter:
+      verb: list
+      group: composition.krateo.io
+      resourcesFrom: "[ (.crds // [])[] | .plural ]"
+      namespaceFrom: .metadata.namespace
+    filter: >
+      [.allCompositions.items[]?
+       | {uid: .metadata.uid, name: .metadata.name, ns: .metadata.namespace, ts: .metadata.creationTimestamp, kind: .kind, av: .apiVersion, conditions: (.status.conditions // []), evaluated: .status.healthEvaluatedChildren, managed: .status.managedChildrenCount, unreadable: .status.unreadableChildrenCount, wh: .status.workloadHealthy, whMsg: (.status.healthMessage // ""), platform: ((((.metadata.labels // {})["krateo.io/composition-name"]) == "installer") or (((.metadata.labels // {})["krateo.io/composition-definition-name"]) == "installer"))}]
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  filter: >
+    def fx_list:
+      (if type == "array" then . elif . == null then [] else [.] end)
+      | map(tostring) | map(select(. != ""));
+    def fx_sel($k):
+      ((.[$k] // "") | tostring | split(",") | map(select(. != "")) | unique);
+    def fx_filters($keys):
+      . as $in | reduce $keys[] as $k ({}; . + {($k): ($in | fx_sel($k))});
+    def fx_pass($filters; $except):
+      (.f // {}) as $f
+      | all($filters | to_entries[];
+            .key == $except or (.value | length) == 0
+            or (.value as $want | any(($f[.key] | fx_list)[]; . as $v | any($want[]; . == $v))));
+    def fx_apply($filters):
+      map(select(fx_pass($filters; null)));
+    def fx_facet($base; $filters; $k; $label; $names):
+      ($filters[$k] // []) as $active
+      | ([ $base[] | (.f // {})[$k] | fx_list[] ] | unique) as $all
+      | ([ $base[] | select(fx_pass($filters; $k)) | (.f // {})[$k] | fx_list[] ]
+         | group_by(.) | map({value: .[0], count: length})) as $counted
+      | def fx_count($v): ([ $counted[] | select(.value == $v) | .count ] | .[0]) // 0;
+        ([ $all[] | {value: ., count: fx_count(.)} ] | sort_by(-.count, .value) | .[0:12]) as $top
+      | ($top + [ $active[] | . as $v | select(any($top[]; .value == $v) | not) | {value: $v, count: fx_count($v)} ]) as $values
+      | { key: $k, label: $label, distinct: ($all | length), active: $active,
+          show: ((($all | length) >= 2) or (($active | length) > 0)),
+          values: [ $values[] | . as $e
+                    | $e + { label: (($names[$e.value] // $e.value) | tostring),
+                             active: any($active[]; . == $e.value) } ] };
+    def fx_params($keys):
+      . as $in | [ $keys[] | [., (($in[.] // "") | tostring)] ];
+    def fx_set($params; $k; $v):
+      if any($params[]; .[0] == $k) then [ $params[] | if .[0] == $k then [$k, $v] else . end ]
+      else $params + [[$k, $v]] end;
+    def fx_without($params; $k; $v):
+      fx_set($params; $k; ([ $params[] | select(.[0] == $k) | .[1] | split(",")[] | select(. != "" and . != $v) ] | join(",")));
+    def fx_href($path; $params):
+      ([ $params[] | select(.[1] != "") | .[0] + "=" + (.[1] | @uri) ] | join("&")) as $q
+      | if $q == "" then $path else $path + "?" + $q end;
+    def fx_chips($path; $params; $facets):
+      [ $facets[] as $fc | $fc.values[] | select(.active)
+        | {label: ($fc.label + ": " + .label), href: fx_href($path; fx_without($params; $fc.key; .value)), removable: true} ]
+      | if length == 0 then [] else . + [ {label: "Clear all", href: fx_href($path; [ $params[] | select(.[0] == "projects") ])} ] end;
+    def fx_seeall($path; $params; $k; $v):
+      fx_href($path; fx_set(fx_set($params; $k; $v); "view"; "table"));
+    def readyFalseConverging: {"Creating": "Creating", "Deleting": "Deleting", "HelmOperationInProgress": "Pending", "PendingHelmOperation": "Pending"}; def readyFalseFailed: ["CreateOutcomeUnknown", "CreateOutcomeUnresolved", "CreateWithheldByPolicy", "DeletionWaitsOnCreateOutcome", "HooksMayNotHaveRun", "InstallFailing", "RecoveryWithheldByPolicy", "Unavailable"]; def isConvergingFalse: ((. // "") as $r | readyFalseConverging | has($r));
+    def tilePaint($alarm; $mark): ((.tone // "") | tostring) as $t | (.value | if type == "number" then . else (tostring | tonumber? // null) end) as $n | . + (if $t == "unread" then { color: "orange", highlight: true } elif ($mark | has($t)) then { color: $mark[$t], highlight: true } elif ($alarm | has($t)) and ($n == null or $n > 0) then { color: $alarm[$t], highlight: true } else { color: "", highlight: false } end);
+    def errmsg: (if type == "array" then .[0] else . end) | if type == "object" then (.message // .reason // tojson) elif type == "string" then . else tojson end;
+    def cap($n): if length > $n then (.[0:($n - 1)] + "…") else . end;
+    def nn($k; $one; $many): ($k | tostring) + " " + (if $k == 1 then $one else $many end);
+    def compositionVerdict: ((.conditions // []) | if type == "array" then . else [] end) as $c | (.wh) as $wh
+      | (any($c[]?; .type == "Ready" and .status == "True")) as $ready
+      | (any($c[]?; .type == "Ready" and .status == "False" and (.reason | isConvergingFalse | not))
+         or (any($c[]?; .type == "Ready" and .status == "Unknown" and .reason != "ZeroEvidence" and .reason != "ChildrenForbidden")
+             and any($c[]?; .type == "Synced" and .status == "False"))) as $notready
+      | (any($c[]?; .type == "Ready" and (.reason == "ReconcilePaused" or .reason == "ReconcileGracefullyPaused"))) as $paused
+      | (any($c[]?; .type == "Synced" and .status == "False")) as $unsynced
+      | ($ready and ($wh == false)) as $degraded
+      | (any($c[]?; .type == "Ready" and .status == "Unknown" and .reason == "ChildrenForbidden")) as $unreadable
+      | (any($c[]?; .type == "Ready" and .status == "Unknown" and .reason == "ZeroEvidence")) as $silent
+      | { ready: $ready, notready: $notready, paused: $paused, unsynced: $unsynced, degraded: $degraded, unreadable: $unreadable, silent: $silent,
+          state: (if $paused then "paused" elif $notready then "failed" elif $degraded then "degraded"
+                  elif $ready and ($unsynced | not) then "healthy" elif $ready and $unsynced then "drift"
+                  elif $unreadable then "unreadable" elif $silent then "unknown" else "pending" end) };
+    def compositionNeedsAttention: IN("failed", "degraded", "unreadable", "drift");
+    def compositionStateName: {healthy: "Ready", paused: "Paused", degraded: "Degraded", drift: "Drift", failed: "NotReady", unreadable: "Children unreadable", unknown: "Unknown", pending: "Pending"}[.] // .;
+    def why: if .state == "failed" then "failed" elif .state == "degraded" then "degraded" elif .state == "unreadable" then "children unreadable" else "drifted" end;
+    def unhealthy($order): [ .[] | select(.railState | compositionNeedsAttention) ] | sort_by((.railState as $r | $order | index($r)), .kind, .name) | .[0:8] | to_entries | map(((.key + 1) | tostring) + ". " + (.value | (.kind // "") + "/" + (.name // "") + " · " + (.ns // "") + " — " + why)) | join(" ");
+    (first([.crdsError, .allCompositionsError][] | select(. != null and . != [] and . != "") | errmsg) // "" | cap(300)) as $readError
+    | (((.projects // "") | split(",") | map(select(. != ""))) as $projSel
+     | ((.project // .namespace) // "") as $proj
+     | if ($projSel | length) > 0 then $projSel elif $proj != "" then [$proj] else [] end) as $projects
+    | . as $in
+    | ["projects", "scope", "status", "kind", "q", "view"] as $keys
+    
+    | ($in | fx_filters(["kind"])) as $flt0
+    | ((($in.view // "") | tostring) == "table") as $tableView
+    | (if $tableView then "all" else "attention" end) as $dflt
+    | ((.status // "") | tostring | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")) | unique) as $rawSel
+    | (if ($rawSel | length) == 0 then (if $tableView then [] else ["attention"] end) elif any($rawSel[]; . == "all") then [] else $rawSel end) as $statusSel
+    | (if ($statusSel | length) == 1 then $statusSel[0] elif ($statusSel | length) == 0 then "all" else "several" end) as $status
+    | (.scope // "workloads") as $scope
+    | ((.q // "") | tostring | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $q
+    | ($flt0 + { q: (if $q == "" then [] else ["1"] end) }) as $flt
+    
+    | (if $status == "several" then ($statusSel | join(",")) else $status end) as $sel
+    | (($rawSel | length) > 0) as $explicit
+    | def enc($st; $table): if $st == (if $table then "all" else "attention" end) then "" else $st end;
+      fx_set(($in | fx_params($keys)); "status"; enc($sel; $tableView)) as $p
+    | def go($st; $table): fx_href("/compositions"; fx_set(fx_set($p; "status"; enc($st; $table)); "view"; (if $table then "table" else "" end)));
+      def viewHref($table): fx_href("/compositions"; fx_set(fx_set($p; "status"; (if $explicit then enc($sel; $table) else "" end)); "view"; (if $table then "table" else "" end)));
+    now as $now
+    | ((.allCompositions // []) | map(select(($projects | length) == 0 or (([.ns] - $projects) | length == 0))) | map(. + ((.conditions // []) as $c | compositionVerdict as $v | $v.ready as $ready | $v.notready as $notready | $v.paused as $paused | $v.unsynced as $unsynced | $v.degraded as $degraded | $v.silent as $silent | $v.unreadable as $unreadable | $v.state as $railState | (if $notready then 20 elif $degraded then 50 elif $ready and ($unsynced | not) then 100 elif $ready and $unsynced then 50 else 50 end) as $healthPercent | {conditions: ((.conditions // []) + (if .wh == false then [{type: "Workload", status: "False", reason: "Unhealthy", message: (.whMsg // "")}] else [] end)), state: (if $paused then "paused" elif $notready then "failed" elif $degraded then "degraded" elif $ready then "healthy" elif $unreadable then "unreadable" elif $silent then "unknown" else "pending" end), railState: $railState, healthPercent: $healthPercent, coverage: (if (.evaluated != null and .managed != null and .evaluated != .managed) then ((.evaluated | tostring) + "/" + (.managed | tostring)) else "" end), assessable: (($silent or $unreadable) | not), rail: (if ($silent or $unreadable) then {percent: 0, state: (if $silent then "notAssessable" else "unreadable" end), label: (if $silent then "No signal" else "Children unreadable" end), reason: (first($c[]? | select(.type == "Ready" and .status == "Unknown" and (.reason == "ZeroEvidence" or .reason == "ChildrenForbidden")) | ((.message // "") | ltrimstr("Composition health is unknown: ")) as $m | "Ready=" + .status + " · " + .reason + (if $m != "" then ": " + $m else "" end)) // "")} else {percent: $healthPercent, state: $railState, label: (($healthPercent | tostring) + "%")} end)}))) as $all
+    | $all as $dated
+    | ($dated | map(select(if $scope == "all" then true elif $scope == "platform" then .platform else (.platform | not) end))) as $scoped
+    | ($all | map(select(.assessable | not)) | length) as $na
+    | (($all | length) - $na) as $assessable
+    | ($all | map(select(.assessable and .state == "pending")) | length) as $pending
+    
+    | ["failed", "degraded", "unreadable", "drift", "paused", "unknown", "pending", "healthy"] as $order
+    | { healthy: "Ready", paused: "Paused", degraded: "Degraded", drift: "Drift", failed: "NotReady", unreadable: "Children unreadable", unknown: "Unknown", pending: "Pending", attention: "Needs attention", all: "All" } as $stateNames
+    | def inState($sel): . as $c | ($sel | length) == 0 or any($sel[]; . == $c.railState or (. == "attention" and ($c.railState | compositionNeedsAttention)));
+      def condAt($t): ((.conditions // []) | map(select(.type == $t)) | .[0].lastTransitionTime // "");
+      def stateAt: if .railState == "drift" then condAt("Synced") elif .railState == "degraded" then "" else condAt("Ready") end;
+      def utcstamp:
+        if type != "string" or . == "" then ""
+        else (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})[Tt ](?<t>[0-9]{2}:[0-9]{2})") // null) as $m
+          | if $m == null then "" else $m.d + " " + $m.t + " UTC" end end;
+      def epoch: (if type == "string" then (sub("\\.[0-9]+"; "") | sub("(\\+00:?00)$"; "Z")) else "" end) | (fromdateiso8601? // null);
+      def durlabel: (. | round) as $m
+        | if $m < 60 then ($m | tostring) + " min"
+          elif $m < 1440 then (($m / 60 | floor) | tostring) + " h" + (if $m % 60 == 0 then "" else " " + (($m % 60) | tostring) + " min" end)
+          else (($m / 1440 | floor) | tostring) + " d" + (if ($m % 1440) < 60 then "" else " " + ((($m % 1440) / 60 | floor) | tostring) + " h" end) end;
+      def why: if (.railState | IN("unreadable", "unknown")) then (.rail.reason // "")
+        else ((.conditions // []) | map(select(.type == "Ready" or .type == "Synced" or .type == "Workload") | select(.status != "True" or (.reason // "") == "ReconcilePaused" or (.reason // "") == "ReconcileGracefullyPaused")) | .[0] // {}) as $k
+          | (($k.message // "") | tostring) as $msg
+          | if $msg != "" then $msg elif ($k.reason // "") != "" then $k.type + "=" + ($k.status // "") + " · " + $k.reason else "" end end;
+    ($scoped | map(. + { f: { kind: ((.kind // "") | gsub(","; "")),
+                              q: (if $q == "" then "" elif (((.name // "") + " " + (.kind // "")) | ascii_downcase | contains($q)) then "1" else "0" end) } })) as $scopedF
+    | ($scopedF | fx_apply($flt)) as $base
+    | ($base | map(select(inState($statusSel)))) as $filtered
+    | [ fx_facet($scopedF; $flt; "kind"; "Kind"; {}) ] as $facets
+    | ($order | map({ key: ., value: (. as $s | $base | map(select(.railState == $s)) | length) }) | from_entries
+       + { attention: ($base | map(select(.railState | compositionNeedsAttention)) | length), all: ($base | length) }) as $stateCounts
+    | ([ $facets[] | select((.active | length) > 0) | .label + ": " + ([ .values[] | select(.active) | .label ] | join(", ")) ] | join("; ")) as $facetDesc
+    | ([ (if $status == "all" then empty else "State: " + ([ $statusSel[] | $stateNames[.] // . ] | join(", ")) end),
+         (if $facetDesc != "" then $facetDesc else empty end),
+         (if $scope == "platform" then "platform components only" elif $scope == "all" then "workloads and platform components" else empty end),
+         (if ($projects | length) > 0 then ("namespace" + (if ($projects | length) > 1 then "s " else " " end) + ($projects | join(", "))) else empty end),
+         (if $q != "" then "name or type matching \"" + ((.q // "") | tostring | cap(60)) + "\"" else empty end) ] | join("; ")) as $view
+    | (if $readError != "" then " Part of the list could not be read (" + $readError + "), so this may not be all of them." else "" end) as $partial
+    | (if $readError != "" and ($all | length) == 0 then
+         "My compositions could not be read (" + $readError + "). Explain what that error means and what to check."
+       elif ($filtered | length) == 0 then
+         "No composition is in view" + (if $view != "" then " (" + $view + ")" else "" end)
+         + (if ($all | length) > 0 then "; " + nn($all | length; "other composition is"; "other compositions are") + " outside it. Tell me whether that is expected, and whether anything in my other compositions needs attention."
+            else ". Explain how a composition is created on this platform from an installed blueprint." end)
+       else
+         ($filtered | unhealthy($order)) as $bad
+         | "Review my compositions" + (if $view != "" then " (" + $view + ")" else "" end) + ": "
+           + ($filtered | length | tostring) + " in view — "
+           + ($filtered | map(select(.railState == "healthy")) | length | tostring) + " healthy, "
+           + ($filtered | map(select(.state == "failed")) | length | tostring) + " failed, "
+           + ($filtered | map(select(.state == "degraded")) | length | tostring) + " degraded, "
+           + ($filtered | map(select(.railState == "drift")) | length | tostring) + " drifted, "
+           + ($filtered | map(select(.state == "paused")) | length | tostring) + " paused, "
+           + ($filtered | map(select(.state == "pending")) | length | tostring) + " pending, "
+           + ($filtered | map(select(.state == "unreadable")) | length | tostring) + " with unreadable children."
+           + (if $bad != "" then " The ones that need attention are: " + $bad + ". For each, explain what is wrong from its conditions and managed resources, and what to fix first."
+              else " None of them is failed, degraded, drifted or unreadable. Check their conditions and managed resources and tell me whether anything still needs attention." end)
+       end + (if ($all | length) > 0 then $partial else "" end)) as $askPrompt
+    | ($readError != "" and ($all | length) == 0) as $failed
+    | ([ $filtered[] | . + { order: (.railState as $r | ($order | index($r)) // 9) } ] | sort_by(.order, .kind, .name)) as $sorted
+    | 48 as $cardCap
+    | ([ $facets[] as $fc | $fc.values[] | select(.active)
+         | { label: ($fc.label + ": " + .label), href: fx_href("/compositions"; fx_without($p; $fc.key; .value)), removable: true } ]
+       + (if $q != "" then [ { label: ("Search: " + ((.q // "") | tostring | cap(40))), href: fx_href("/compositions"; fx_set($p; "q"; "")), removable: true } ] else [] end)) as $narrow
+    | ([ $base[] | select(.railState | compositionNeedsAttention) | . + { since: (stateAt | if . == "" then null else epoch end) } ]
+       | map(. + { age: (if .since == null then null else (($now - .since) / 60) end) })) as $attn
+    | (([ $base | group_by(.kind)[] | { kind: .[0].kind, count: length, attention: (map(select(.railState | compositionNeedsAttention)) | length), paused: (map(select(.railState == "paused")) | length) } ] | sort_by(-.count, .kind)) as $kinds
+       | ($kinds | .[0].count // 1) as $max
+       | [ $kinds[0:8][] | { name: .kind,
+                             count: ((.count | tostring) + (if .attention > 0 then " · " + (.attention | tostring) + " need attention" else "" end) + (if .paused > 0 then " · " + (.paused | tostring) + " paused" else "" end)),
+                             percent: (.count * 100 / $max | floor),
+                             tone: (if .attention > 0 then "bad" else "ok" end),
+                             href: fx_href("/compositions"; fx_set(fx_set($p; "kind"; .kind); "status"; "all")) } ]) as $byKind
+    | {
+        readError: $readError,
+        failed: $failed,
+        askHref: fx_href("/compositions"; $p + [["ask", $askPrompt]]),
+        list: $all,
+        assessment: {
+          total: ($all | length),
+          assessable: $assessable,
+          notAssessable: $na,
+          pending: $pending,
+          healthyPercent: (if $assessable > 0 then (($all | map(select(.state == "healthy")) | length) * 100 / $assessable | floor) else 0 end),
+          pendingPercent: (if $assessable > 0 then ($pending * 100 / $assessable | floor) else 0 end)
+        },
+        conditionCoverage: (([ $all[].conditions[]?.type ] | unique) as $types | [ $types[] | . as $t | ($all | map(select($t != "Ready" or .assessable))) as $l | ([ $l[] | select(any(.conditions[]?; .type == $t and .status == "True")) ] | length) as $tc | ([ $l[] | select(any(.conditions[]?; .type == $t)) ] | length) as $n | { type: $t, percent: (if $n > 0 then ($tc * 100 / $n | floor) else 0 end), label: (($tc | tostring) + "/" + ($n | tostring)), route: (if $t == "Ready" then "/compositions?status=failed" else "" end), note: (if $t == "Ready" and $na > 0 then ("+ " + ($na | tostring) + " not assessable (no readiness signal)") else "" end) } ]),
+        filtered: $filtered,
+        counts: {all: ($scoped | length), healthy: ($scoped | map(select(.state == "healthy")) | length), drift: ($scoped | map(select(.railState == "drift")) | length), pending: ($scoped | map(select(.state == "pending")) | length), unreadable: ($scoped | map(select(.state == "unreadable")) | length), unknown: ($scoped | map(select(.state == "unknown")) | length), degraded: ($scoped | map(select(.state == "degraded")) | length), failed: ($scoped | map(select(.state == "failed")) | length)},
+        scopeHrefs: { workloads: fx_href("/compositions"; fx_set($p; "scope"; "")), platform: fx_href("/compositions"; fx_set($p; "scope"; "platform")), all: fx_href("/compositions"; fx_set($p; "scope"; "all")) },
+        scopeCounts: {workloads: ($dated | map(select(.platform | not)) | length), platform: ($dated | map(select(.platform)) | length), all: ($dated | length)},
+        scope: $scope,
+        status: $status,
+        
+        facets: $facets,
+        filteredBy: $facetDesc,
+        filteredAny: (($narrow | length) > 0 or $status != $dflt),
+        view: (if $tableView then "table" else "" end),
+        chips: (if ($narrow | length) == 0 then [] else $narrow + [ { label: "Clear all", href: fx_href("/compositions"; [ $p[] | select(.[0] == "projects" or .[0] == "scope" or .[0] == "status" or .[0] == "view") ]) } ] end),
+        stats: ([ { title: "NotReady", v: $stateCounts.failed, caption: ("of " + ($stateCounts.all | tostring)), tone: "failed" },
+                  { title: "Degraded", v: $stateCounts.degraded, caption: "workload unhealthy", tone: "degraded" },
+                  { title: "Drift", v: $stateCounts.drift, caption: "Synced=False", tone: "drift" },
+                  { title: "Paused", v: $stateCounts.paused, caption: "ReconcilePaused", tone: "paused" },
+                  { title: "Ready", v: $stateCounts.healthy, caption: nn($base | map(select(.railState == "healthy") | .kind) | unique | length; "kind"; "kinds"), tone: "healthy" } ]
+               | map(if $failed then { title, value: "", caption: "could not be read", tone: "unread", route: "" } else { title, value: (.v | tostring), caption, tone, route: go(.tone; $tableView) } end)
+               | map(tilePaint({ failed: "red", degraded: "red", drift: "orange", paused: "gray" }; {}))),
+        stateChips: ([ "attention", $order[], "all" ]
+                     | map(. as $k | select($k == "attention" or $k == "all" or ($stateCounts[$k] // 0) > 0 or any($statusSel[]; . == $k)))
+                     | map({ key: ., label: $stateNames[.], count: ($stateCounts[.] // 0), active: (if . == "all" then $status == "all" else ($statusSel == [.]) end), route: go(.; $tableView) })),
+        viewChips: [ { label: "Summary", active: ($tableView | not), route: viewHref(false) },
+                     { label: "Full list", active: $tableView, route: viewHref(true) } ],
+        matched: ($filtered | length),
+        more: (if ($filtered | length) > $cardCap then (($filtered | length) - $cardCap) else 0 end),
+        rows: [ $sorted[0:$cardCap][] | (stateAt | utcstamp) as $at | {
+                  name, ns, kind,
+                  stateLabel: ($stateNames[.railState] // .railState),
+                  tone: .railState,
+                  description: (why | if . == "" then "—" else cap(220) end),
+                  foot: (.ns + (if (.railState | IN("healthy", "pending")) then " · created " + (.ts | utcstamp)
+                                elif $at != "" then " · " + ($stateNames[.railState] // .railState) + " since " + $at
+                                else " · created " + (.ts | utcstamp) end)
+                         + (if (.coverage // "") != "" then " · " + .coverage + " children evaluated" else "" end)),
+                  routeNs: .ns, routeName: .name } ],
+        byState: (if $failed then [] else [ $order[] | { state: $stateNames[.], count: $stateCounts[.] } | select(.count > 0) ] end),
+        byKind: (if $failed then [] else $byKind end),
+        longest: ([ $attn[] | select(.age != null) ] | sort_by(-.age) | .[0:5]
+                  | map({ name, why: (($stateNames[.railState] // .railState) + " · " + (.age | durlabel)), tone: .railState, href: ("/compositions/" + .ns + "/" + .name) })),
+        q: ((.q // "") | tostring),
+        projects: ((.projects // "") | tostring)
+      }
+---
+# Source: portal/templates/restaction.controller-render-draft.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: controller-render-draft
+  namespace: ns-test
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  api:
+    
+    - name: draft
+      dependsOn:
+        name: ""
+        iterator: '[ { namespace: ((.namespace // "") | tostring), name: ((.name // "") | tostring) } | select(.namespace != "" and .name != "") ]'
+      path: ${ "/api/v1/namespaces/" + .namespace + "/configmaps/" + .name }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: draftError
+    
+    
+    
+    - name: render
+      dependsOn:
+        name: draft
+        iterator: '[ select(((try (.draft.data["draft.json"] | fromjson) catch null) | if type == "object" then ((((.restDefinitions // null) | type) == "array" and (.restDefinitions | length) > 0) and ((.oas // null) | type) == "object") else false end)) ]'
+      endpointRef:
+        name: controller-render-endpoint
+        namespace: ns-test
+      path: /render
+      verb: POST
+      headers:
+        - 'Content-Type: application/json'
+      continueOnError: true
+      errorKey: renderError
+      
+      payload: |-
+        ${ ((try (.draft.data["draft.json"] | fromjson) catch null) // {}) as $d
+           | { restDefinitions: (($d.restDefinitions // []) | if type == "array" then . else [] end),
+               oas: (($d.oas // {}) | if type == "object" then . else {} end) }
+           | tojson }
+  
+  
+  
+  filter: |
+    def errtext: if type == "array" then (map(errtext) | join("; "))
+                 elif type == "object" then ((.message // .error // tojson) | tostring)
+                 else tostring end;
+    def finding: ((.restDefinition // "") | tostring) as $rd | ((.field // "") | tostring) as $f
+                 | ([ $rd, $f ] | map(select(. != "")) | join(" ")) as $at
+                 | (if $at != "" then $at + ": " else "" end) + ((.message // "") | tostring);
+    def arr: if type == "array" then . else [] end;
+    (((.namespace // "") != "") and ((.name // "") != "")) as $named
+    | ((try (.draft.data["draft.json"] | fromjson) catch null) // null) as $draft
+    | (if ($named | not) then "no draft named — provide the ConfigMap's namespace and name"
+       elif (.draftError != null) then ("the controller draft could not be read: " + (.draftError | errtext))
+       elif ($draft | type) != "object" then "the draft ConfigMap holds no controller draft (data[\"draft.json\"])"
+       elif ((($draft.restDefinitions // null) | type) != "array") or (($draft.restDefinitions | length) == 0) then "the controller draft has no RestDefinition (data[\"draft.json\"].restDefinitions)"
+       elif (($draft.oas // null) | type) != "object" then "the controller draft has no OAS documents (data[\"draft.json\"].oas)"
+       else "" end) as $argErr
+    | (.render // null) as $r
+    | (if $argErr != "" then ""
+       elif (.renderError != null) then
+         ((.renderError | errtext) as $e
+          | if ($e | test("413|too large"; "i")) then "the controller draft is too large for oasgen-render: " + $e
+            else "Controller preview needs oasgen-render (oasgen-provider ≥0.25.0 with render.enabled): " + $e end)
+       elif ($r | type) != "object" or (($r.crds // null) | type) != "array" then
+         "Controller preview needs oasgen-render (oasgen-provider ≥0.25.0 with render.enabled): the render service gave no CRDs"
+       else "" end) as $svcErr
+    | (if $argErr != "" or $svcErr != "" then {} else $r end) as $ok
+    | ($ok.crds // [] | arr) as $crds
+    | ($ok.configurationCrds // [] | arr) as $confs
+    | ($ok.errors // [] | arr | map(select(type == "object"))) as $errors
+    | ($ok.skippedSecuritySchemes // [] | arr | map(select(type == "object"))) as $skipped
+    | ([ $argErr, $svcErr ] | map(select(. != ""))
+       + [ $errors[] | select((.severity // "error") != "warning") | finding ]) as $problems
+    | ([ $errors[] | select(.severity == "warning") | finding ]
+       + [ $skipped[] | (((.restDefinition // "") | tostring) + ": security scheme not supported, skipped: " + ((.scheme // "") | tostring)) ]) as $warnings
+    | ([ ($crds + $confs)[] | select(type == "object")
+         | { apiVersion: (.apiVersion // "apiextensions.k8s.io/v1"),
+             kind: (.kind // "CustomResourceDefinition"),
+             name: (.metadata.name // ""),
+             namespace: "",
+             yaml: tojson } ]) as $objects
+    | { objects: (if ($problems | length) > 0 then [] else $objects end),
+        problems: $problems,
+        warnings: $warnings,
+        crds: $crds,
+        configurationCrds: $confs,
+        errors: $errors,
+        skipped: $skipped }
+      + (if ($problems | length) > 0 then { error: ($problems | join("; ")) } else {} end)
+---
+# Source: portal/templates/restaction.kog-oas-operations.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: kog-oas-operations
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  
+  api:
+    
+    
+    - name: cm
+      dependsOn:
+        name: ""
+        iterator: '[ { ns: (.ns // "ns-test"), oas: (.oas // "") } | select(.oas != "") ]'
+      path: ${ "/api/v1/namespaces/" + .ns + "/configmaps/" + .oas }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: cmError
+    
+    - name: bp
+      path: /apis/core.krateo.io/v1alpha1/namespaces/ns-test/compositiondefinitions/builder-publish
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: bpError
+  filter: >
+    (.cm.data."openapi.json" // "") as $raw
+    | (if $raw == "" then null else (try ($raw | fromjson) catch null) end) as $oas
+    | { bpApiVersion: (.bp.status.apiVersion // ""),
+        bpResource:   (.bp.status.resource // "builderpublishes"),
+        available: ($oas != null),
+        parseFailed: ($raw != "" and $oas == null),
+        title: ($oas.info.title // "—"),
+        apiVersion: ($oas.info.version // "—"),
+        servers: [ ($oas.servers // [])[] | .url ],
+        operations: [ ($oas.paths // {}) | to_entries[] as $p
+                      | $p.value | to_entries[]
+                      | select(.key | test("^(get|post|put|patch|delete)$"))
+                      | { id: ((.key | ascii_upcase) + " " + $p.key),
+                          path: $p.key,
+                          method: (.key | ascii_upcase),
+                          action: (.value.operationId // .key),
+                          summary: (.value.summary // .value.description // "") } ]
+          | sort_by(.path, .method) }
+---
+# Source: portal/templates/restaction.projects.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: projects
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  api:
+    
+    
+    - name: crds
+      path: /apis/core.krateo.io/v1alpha1/compositiondefinitions
+      verb: GET
+      userAccessFilter:
+        verb: list
+        group: core.krateo.io
+        resource: compositiondefinitions
+        namespaceFrom: .metadata.namespace
+      filter: "[.crds.items[]? | select(.status.resource != null) | .status.resource] | unique"
+      continueOnError: true
+      errorKey: crdsError
+    
+    - name: namespaces
+      path: /api/v1/namespaces
+      verb: GET
+      dependsOn:
+        name: crds
+      continueOnError: true
+      errorKey: namespacesError
+      userAccessFilter:
+        verb: list
+        group: composition.krateo.io
+        resourcesFrom: "[ (.crds // [])[] ]"
+        namespaceFrom: .metadata.name
+  
+  
+  
+  
+  
+  
+  
+  
+  filter: >
+    ([ .namespaces.items[]? | select((.metadata.name // "") != "")
+       | (.metadata.labels // {}) as $l
+       | { ns: .metadata.name, tenant: ($l["krateo.io/tenant-user"] // ""), isTenant: (($l["krateo.io/tenant"] // "") != "") } ]) as $all
+    | ([ $all[] | select(.isTenant) ] | length > 0) as $grouped
+    | {
+        options: (
+          ([ $all[] | select(.isTenant) ] | sort_by(.tenant, .ns)
+           | map(if .tenant != "" and .tenant != .ns then { label: .tenant, hint: .ns, value: .ns, group: "Tenants" }
+                 else { label: .ns, value: .ns, group: "Tenants" } end))
+          + ([ $all[] | select(.isTenant | not) ] | sort_by(.ns)
+             | map({ label: .ns, value: .ns } + (if $grouped then { group: "Other namespaces" } else {} end)))
+        )
+      }
+---
+# Source: portal/templates/restaction.sidebar-nav.yaml
+kind: RESTAction
+apiVersion: templates.krateo.io/v1
+metadata:
+  name: sidebar-nav
+  namespace: ns-test
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  api:
+    
+    
+    
+    
+    - name: namespaces
+      path: /api/v1/namespaces
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      userAccessFilter:
+        verb: list
+        group: widgets.templates.krateo.io
+        resource: flexes
+        namespaceFrom: .metadata.name
+      
+      continueOnError: true
+      errorKey: namespacesError
+      
+      filter: '[ .namespaces.items[]? | .metadata.name | select(. != "krateo-preview") ]'
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    - name: pages
+      dependsOn:
+        name: namespaces
+        iterator: >-
+          [ ((.namespaces // []) | if length > 0 then . else ["ns-test"] end)[]
+            | { ns: . } | select(.ns != "") ]
+      path: ${ "/apis/widgets.templates.krateo.io/v1beta1/namespaces/" + .ns + "/flexes" }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      
+      
+      continueOnError: true
+      errorKey: pagesError
+      
+      
+      filter: >
+        [ .pages.items[]?
+          | select(((.metadata.labels // {})["krateo.io/purpose"] // "") != "preview-draft")
+          | { metadata: { name: .metadata.name,
+                          namespace: .metadata.namespace,
+                          annotations: (.metadata.annotations // {}) } } ]
+  
+  filter: >
+    [ (.pages // [])[]
+      | select(((.metadata.annotations // {})["krateo.io/nav-path"] // "") != "")
+    ] as $roots
+    | ( [ $roots[]
+      | (.metadata.annotations // {}) as $a
+      | (.metadata.name) as $root
+      | (.metadata.namespace) as $rootNs
+      | (.metadata.name | sub("^page-"; "")) as $slug
+      | (($a["krateo.io/nav-order"] // "100") | tonumber) as $ord
+      | ((($a["krateo.io/nav-link-only"] // "") == "true") as $linkOnly
+      | ( (if $linkOnly
+             then { path: $a["krateo.io/nav-path"], page: $slug, order: $ord, linkOnly: true }
+             else { path: $a["krateo.io/nav-path"], page: $slug, namespace: $rootNs, order: $ord, resourceRefId: $root }
+                  + (if ($a["krateo.io/nav-home"] // "") == "true" then { home: true } else {} end)
+           end)
+          + (if $a["krateo.io/nav-label"] then { label: $a["krateo.io/nav-label"] } else {} end)
+          + (if $a["krateo.io/nav-icon"]  then { icon:  $a["krateo.io/nav-icon"]  } else {} end)
+          + (if $a["krateo.io/nav-group"] then { group: $a["krateo.io/nav-group"] } else {} end) ),
+        ( if $linkOnly then empty
+          else ( ($a["krateo.io/nav-alias"] // "") | split(",")[] | select(length > 0)
+                 | { path: ., page: $slug, namespace: $rootNs, order: $ord, resourceRefId: $root } )
+          end ))
+    ] ) as $entries
+    | { items: ( $entries | unique | sort_by(.order) ),
+        refs:  ( [ $roots[]
+                    | select((((.metadata.annotations // {})["krateo.io/nav-link-only"]) // "") != "true")
+                    | { id: .metadata.name, name: .metadata.name, namespace: .metadata.namespace } ] | unique ) }
