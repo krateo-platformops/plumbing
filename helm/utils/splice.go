@@ -121,6 +121,13 @@ func checkAsKubernetesReads(orig, out []byte, labels, annotations []keyValue) er
 		pairs []keyValue
 	}{{"labels", labels}, {"annotations", annotations}} {
 		if len(t.pairs) == 0 {
+			// With no annotation to stamp, an empty top-level annotations is dropped (see
+			// dropEmptyEntry), so the original is expected without it.
+			if a, present := md[t.key]; t.key == "annotations" && present {
+				if m, isMap := a.(map[string]any); a == nil || (isMap && len(m) == 0) {
+					delete(md, t.key)
+				}
+			}
 			continue
 		}
 		m, _ := md[t.key].(map[string]any)
@@ -239,7 +246,26 @@ func applyMetadata(root *yaml.Node, labels, annotations []keyValue) error {
 	if len(annotations) > 0 {
 		return setEntries(md, "annotations", annotations)
 	}
+	dropEmptyEntry(md, "annotations")
 	return nil
+}
+
+// dropEmptyEntry removes parent[key] when its value is null or an empty mapping.
+//
+// Run stamps no annotations on most documents, and a top-level `metadata.annotations` that
+// renders empty (a chart's `annotations:` followed by a `with .Values.x` that yields nothing)
+// must not reach Helm as a null: a null annotations in the desired manifest makes the
+// three-way patch delete the live annotations, so whatever a controller wrote back is
+// removed, rewritten and removed again. The kyaml round trip Run used before the byte splice
+// dropped an empty metadata map, and the cluster-side behaviour depends on that.
+func dropEmptyEntry(parent *yaml.Node, key string) {
+	i := mapIndex(parent, key)
+	if i < 0 {
+		return
+	}
+	if v := parent.Content[i+1]; isNull(v) || (v.Kind == yaml.MappingNode && len(v.Content) == 0) {
+		parent.Content = append(parent.Content[:i], parent.Content[i+2:]...)
+	}
 }
 
 // childMapping returns parent[key] as a mapping, creating it (or turning a null into it).
@@ -521,6 +547,7 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 			if len(annotations) > 0 {
 				return setEntries(n, "annotations", annotations)
 			}
+			dropEmptyEntry(n, "annotations")
 			return nil
 		})
 	}
@@ -537,6 +564,15 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 	var missing []int
 	for ti, t := range tables {
 		if len(t.pairs) == 0 {
+			if t.key == "annotations" {
+				if i := mapIndex(md, t.key); i >= 0 {
+					if v := md.Content[i+1]; isNull(v) || (v.Kind == yaml.MappingNode && len(v.Content) == 0) {
+						if err := c.dropEmptyLine(md.Content[i], t.key, v); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			continue
 		}
 		i := mapIndex(md, t.key)
@@ -640,6 +676,46 @@ func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name, text string) error {
 		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
 	}
 	c.add(c.offset(k.Line), c.offset(k.Line+1), text)
+	return nil
+}
+
+// dropEmptyLine removes the line of the entry `key: value` whose value v is a null scalar or
+// an empty flow mapping, however it is spelled (`key:`, `null`, `~`, `!!null`, `{}`,
+// `!!map {}`, with or without a trailing comment): the parser has already resolved the value,
+// so the decision is structural. It removes the line when the key begins its line, the value
+// is on that same line (or is the implicit empty value), and no following line is indented
+// deeper than the key before the next sibling. A comment line that follows is not part of
+// the entry and stays. It refuses only a value that spans more lines (`key:` with the value on
+// the next line, a flow mapping split over lines), which it cannot remove exactly.
+func (c *spliceDoc) dropEmptyLine(k *yaml.Node, name string, v *yaml.Node) error {
+	refuse := func(why string) error {
+		return fmt.Errorf("line %d: the empty value of %q %s", k.Line, name, why)
+	}
+	if indentOf(c.lineText(k.Line)) != k.Column-1 {
+		return refuse("is not on a line the key begins")
+	}
+	if v.Line != k.Line {
+		return refuse("is not on the key's line")
+	}
+	if v.Kind == yaml.MappingNode {
+		lineEnd := c.offset(k.Line + 1)
+		start := c.position(v)
+		br := bytes.IndexByte(c.text[start:lineEnd], '{')
+		if br < 0 {
+			return refuse("is not a flow mapping on the key's line")
+		}
+		end, err := scanFlow(c.text, start+br)
+		if err != nil || end > lineEnd {
+			return refuse("is a flow mapping that spans several lines")
+		}
+	}
+	for l := k.Line + 1; l < c.bound[v]; l++ {
+		t := c.lineText(l)
+		if !blank(t) && !commentOnly(t) && indentOf(t) > k.Column-1 {
+			return refuse("is continued on the following lines")
+		}
+	}
+	c.add(c.offset(k.Line), c.offset(k.Line+1), "")
 	return nil
 }
 
