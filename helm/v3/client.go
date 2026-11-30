@@ -215,7 +215,7 @@ func WithCachedClients(cc *CachedClients) ClientOption {
 func WithCRDInformer(cfg *rest.Config, resyncTime time.Duration, also ...interface{ Reset() }) ClientOption {
 	return func(c *client) error {
 		for i, inv := range also {
-			if inv == nil {
+			if isNilInvalidator(inv) {
 				return fmt.Errorf("WithCRDInformer: invalidator %d is nil", i)
 			}
 		}

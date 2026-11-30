@@ -37,6 +37,21 @@ func (s invalidatorSet) Reset() {
 	}
 }
 
+// isNilInvalidator reports whether inv is a nil interface or an interface holding a nil pointer, map,
+// slice, func, chan or interface. The latter passes `inv == nil` and would panic in Reset on the
+// informer's goroutine at the first CRD event.
+func isNilInvalidator(inv interface{ Reset() }) bool {
+	v := reflect.ValueOf(inv)
+	if !v.IsValid() {
+		return true
+	}
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
+}
+
 func (c *crdInformer) reset() bool {
 	if c.invalidator == nil {
 		return false

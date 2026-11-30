@@ -172,6 +172,11 @@ func TestCRDInformer_UnrelatedStatusWriteDoesNotReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAll(t, invs, 2, "control: real change")
+	// Exactly 2 each (Add + the real change): a late reset from the unrelated write would show as 3.
+	time.Sleep(500 * time.Millisecond)
+	if got := counts(invs); got[0] != 2 || got[1] != 2 || got[2] != 2 {
+		t.Fatalf("after the control change: %v, want exactly [2 2 2]", got)
+	}
 }
 
 func TestCRDInformer_ResyncIdenticalResetsNothing(t *testing.T) {
@@ -213,6 +218,13 @@ func TestWithCRDInformer_NilAlsoRefused(t *testing.T) {
 	_, err := NewClient(cfg, WithCRDInformer(cfg, time.Minute, &countingInvalidator{}, nil))
 	if err == nil || !strings.Contains(err.Error(), "nil") {
 		t.Fatalf("err = %v, want a nil-invalidator refusal", err)
+	}
+
+	// A typed nil passes `inv == nil` and would panic in Reset on the informer goroutine.
+	var typed *countingInvalidator
+	_, err = NewClient(cfg, WithCRDInformer(cfg, time.Minute, typed))
+	if err == nil || !strings.Contains(err.Error(), "nil") {
+		t.Fatalf("typed nil: err = %v, want a nil-invalidator refusal", err)
 	}
 }
 
