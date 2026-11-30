@@ -9,6 +9,20 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-11-30 — `crdgen`: generated CRDs no longer carry the apiserver-owned top-level `status`
+  block (plumbing#251)**: `Generate`, `GenerateWithWarnings` and `GenerateWithDiagnostics` serialised the
+  whole `apiextensionsv1.CustomResourceDefinition` with `yaml.Marshal`, and `Status` is a struct, so
+  `omitempty` could not drop it: every output ended in `status: {acceptedNames: {kind: "", plural: ""},
+  conditions: null, storedVersions: null}`. It was inert on apply (the apiserver resets status on every
+  write), but a manifest should not depend on that, and it put three nulls into every consumer's rendered
+  output. The encoded document now has its top-level `status` key deleted before it is written; nothing
+  under `metadata` or `spec` is touched (14 of 14 corpus schemas: old and new output differ by exactly
+  those six lines, and decode to the same object apart from `Status`). **Churn**: every CRD a consumer
+  generates changes once, by those six lines: oasgen-provider (every RestDefinition's CRDs, generated at
+  runtime in `render.go`), core-provider (every CompositionDefinition's CRD, generated at runtime in
+  `internal/tools/crd/generation`), and frontend's `crdgen` (52 of 52 checked-in widget CRDs). Root
+  module, so a minor version; the number is the maintainer's.
+
 - **2026-11-30 — `helm/utils`: `LabelsPostRender.Run` no longer round-trips the manifest through kyaml,
   so folded and block scalars reach the cluster as the chart wrote them**: `Run` parsed every rendered
   document with `kio.FromBytes` and re-serialised it with `kio.StringAll` to add the krateo labels; that
