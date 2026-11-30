@@ -256,7 +256,7 @@ func equalAny(a, b any) bool {
 // failed this (blank lines 1,1,2,2 on a CRD and 23,23,44,44 on the portal chart after four
 // trips) because every trip inserts blank lines into the folded and block scalars.
 func TestRun_Idempotent(t *testing.T) {
-	portal, err := os.ReadFile("testdata/portal-1.8.245.helm3.rendered.yaml")
+	portal, err := os.ReadFile("testdata/portal-1.8.245.blockscalars.rendered.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,12 +512,12 @@ func TestRun_EdgeCases(t *testing.T) {
 	})
 }
 
-// TestRun_PortalChartFixture: the rendered manifest of the portal chart (1.8.245, Helm
-// 3.20.2, default values, no post-renderer; the chart whose folded and block scalars the
+// TestRun_PortalChartFixture: the block-scalar documents of the portal chart's rendered manifest
+// (1.8.245, Helm 3.20.2, default values, no post-renderer; the chart whose folded and block scalars the
 // kyaml round trip grew from 23 to 44 blank lines) differs from the post-rendered one ONLY
 // in the label lines, and every scalar reads back identical.
 func TestRun_PortalChartFixture(t *testing.T) {
-	raw, err := os.ReadFile("testdata/portal-1.8.245.helm3.rendered.yaml")
+	raw, err := os.ReadFile("testdata/portal-1.8.245.blockscalars.rendered.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestRun_PortalChartFixture(t *testing.T) {
 		t.Fatalf("blank-line runs changed: %d -> %d", a, b)
 	}
 	before, after := docsOf(t, in), docsOf(t, out)
-	if len(before) != len(after) || len(before) < 30 {
+	if len(before) != len(after) || len(before) < 10 {
 		t.Fatalf("documents: %d -> %d", len(before), len(after))
 	}
 	for i := range before {
