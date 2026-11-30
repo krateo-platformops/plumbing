@@ -121,6 +121,13 @@ func checkAsKubernetesReads(orig, out []byte, labels, annotations []keyValue) er
 		pairs []keyValue
 	}{{"labels", labels}, {"annotations", annotations}} {
 		if len(t.pairs) == 0 {
+			// With no annotation to stamp, an empty top-level annotations is dropped (see
+			// dropEmptyEntry), so the original is expected without it.
+			if a, present := md[t.key]; t.key == "annotations" && present {
+				if m, isMap := a.(map[string]any); a == nil || (isMap && len(m) == 0) {
+					delete(md, t.key)
+				}
+			}
 			continue
 		}
 		m, _ := md[t.key].(map[string]any)
@@ -239,7 +246,26 @@ func applyMetadata(root *yaml.Node, labels, annotations []keyValue) error {
 	if len(annotations) > 0 {
 		return setEntries(md, "annotations", annotations)
 	}
+	dropEmptyEntry(md, "annotations")
 	return nil
+}
+
+// dropEmptyEntry removes parent[key] when its value is null or an empty mapping.
+//
+// Run stamps no annotations on most documents, and a top-level `metadata.annotations` that
+// renders empty (a chart's `annotations:` followed by a `with .Values.x` that yields nothing)
+// must not reach Helm as a null: a null annotations in the desired manifest makes the
+// three-way patch delete the live annotations, so whatever a controller wrote back is
+// removed, rewritten and removed again. The kyaml round trip Run used before the byte splice
+// dropped an empty metadata map, and the cluster-side behaviour depends on that.
+func dropEmptyEntry(parent *yaml.Node, key string) {
+	i := mapIndex(parent, key)
+	if i < 0 {
+		return
+	}
+	if v := parent.Content[i+1]; isNull(v) || (v.Kind == yaml.MappingNode && len(v.Content) == 0) {
+		parent.Content = append(parent.Content[:i], parent.Content[i+2:]...)
+	}
 }
 
 // childMapping returns parent[key] as a mapping, creating it (or turning a null into it).
@@ -521,6 +547,7 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 			if len(annotations) > 0 {
 				return setEntries(n, "annotations", annotations)
 			}
+			dropEmptyEntry(n, "annotations")
 			return nil
 		})
 	}
@@ -537,6 +564,15 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 	var missing []int
 	for ti, t := range tables {
 		if len(t.pairs) == 0 {
+			if t.key == "annotations" {
+				if i := mapIndex(md, t.key); i >= 0 {
+					if v := md.Content[i+1]; isNull(v) || (v.Kind == yaml.MappingNode && len(v.Content) == 0) {
+						if err := c.dropEmptyLine(md.Content[i], t.key, v); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			continue
 		}
 		i := mapIndex(md, t.key)
@@ -640,6 +676,31 @@ func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name, text string) error {
 		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
 	}
 	c.add(c.offset(k.Line), c.offset(k.Line+1), text)
+	return nil
+}
+
+// dropEmptyLine removes the line `key:` (or `key: null`, `key: ~`, `key: {}`, each with an
+// optional trailing comment) whose value v is null or an empty flow mapping. A comment line
+// that follows it is not part of the entry and stays. A layout it cannot recognise as exactly
+// one such line is refused, as replaceNullEntry refuses it.
+func (c *spliceDoc) dropEmptyLine(k *yaml.Node, name string, v *yaml.Node) error {
+	line := c.lineText(k.Line)
+	rest, ok := strings.CutPrefix(strings.TrimLeft(line, " "), name+":")
+	if !ok {
+		return fmt.Errorf("line %d: %q is not written as a plain key", k.Line, name)
+	}
+	if i := strings.Index(rest, " #"); i >= 0 {
+		rest = rest[:i]
+	}
+	switch strings.TrimSpace(rest) {
+	case "", "null", "~", "Null", "NULL", "{}":
+	default:
+		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
+	}
+	if v.Kind == yaml.MappingNode && !isFlow(v) {
+		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
+	}
+	c.add(c.offset(k.Line), c.offset(k.Line+1), "")
 	return nil
 }
 
