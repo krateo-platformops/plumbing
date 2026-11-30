@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"reflect"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // This file edits the metadata of one YAML document IN PLACE in its original bytes.
@@ -88,7 +89,53 @@ func spliceMetadata(doc []byte, labels []keyValue, annotationsFor func(apiVersio
 	if back.Kind != yaml.DocumentNode || len(back.Content) == 0 || !equalNodes(want, back.Content[0]) {
 		return nil, fmt.Errorf("the edit of %s changed more than the metadata it set; refusing to emit it", describe(root))
 	}
+	if err := checkAsKubernetesReads(doc, out, labels, annotations); err != nil {
+		return nil, fmt.Errorf("the edit of %s: %w", describe(root), err)
+	}
 	return out, nil
+}
+
+// checkAsKubernetesReads is the check that decides: it decodes the original and the edited
+// document the way Helm and the apiserver do (sigs.k8s.io/yaml, YAML 1.1 rules) and requires
+// the result to be the original with exactly the intended labels and annotations set, each a
+// Go string equal to the intended value. yaml.v3 resolves scalars by YAML 1.2 and cannot see
+// a value such as `on` or `0755` turn into a bool or a number.
+func checkAsKubernetesReads(orig, out []byte, labels, annotations []keyValue) error {
+	var want, got map[string]any
+	if err := sigsyaml.Unmarshal(orig, &want); err != nil {
+		return fmt.Errorf("the original does not decode as Kubernetes reads it: %w", err)
+	}
+	if err := sigsyaml.Unmarshal(out, &got); err != nil {
+		return fmt.Errorf("the edited document does not decode as Kubernetes reads it: %w", err)
+	}
+	if want == nil {
+		want = map[string]any{}
+	}
+	md, _ := want["metadata"].(map[string]any)
+	if md == nil {
+		md = map[string]any{}
+		want["metadata"] = md
+	}
+	for _, t := range []struct {
+		key   string
+		pairs []keyValue
+	}{{"labels", labels}, {"annotations", annotations}} {
+		if len(t.pairs) == 0 {
+			continue
+		}
+		m, _ := md[t.key].(map[string]any)
+		if m == nil {
+			m = map[string]any{}
+			md[t.key] = m
+		}
+		for _, p := range t.pairs {
+			m[p.k] = p.v // a Go string
+		}
+	}
+	if !reflect.DeepEqual(want, got) {
+		return fmt.Errorf("decoded as Kubernetes reads it, the result is not the original plus exactly the intended entries; refusing to emit it")
+	}
+	return nil
 }
 
 func hasContent(doc []byte) bool {
@@ -169,6 +216,11 @@ func stripComments(n *yaml.Node) {
 	}
 }
 
+// valueNode is a label or annotation value: always double-quoted, see scalarText.
+func valueNode(v string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v, Style: yaml.DoubleQuotedStyle}
+}
+
 func strNode(v string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
 }
@@ -219,9 +271,9 @@ func setEntries(parent *yaml.Node, key string, pairs []keyValue) error {
 	}
 	for _, p := range pairs {
 		if j := mapIndex(m, p.k); j >= 0 {
-			m.Content[j+1] = strNode(p.v)
+			m.Content[j+1] = valueNode(p.v)
 		} else {
-			m.Content = append(m.Content, strNode(p.k), strNode(p.v))
+			m.Content = append(m.Content, strNode(p.k), valueNode(p.v))
 		}
 	}
 	return nil
@@ -397,18 +449,12 @@ func (c *spliceDoc) endLine(from, bound, keyIndent int, block *yaml.Node) int {
 
 // ---- the edit ----------------------------------------------------------------------------
 
-var plainSafe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/@=,-]*$`)
-
-// scalarText writes s as a single-line YAML string scalar that reads back as a string.
+// scalarText writes s as a single-line, double-quoted YAML string. Values are ALWAYS
+// quoted: whether a plain scalar is a string depends on the YAML version, and Helm and the
+// apiserver read manifests with YAML 1.1 rules (sigs.k8s.io/yaml), where on, Yes, n, ~, 0755
+// and 1e3 are not strings, while yaml.v3 (YAML 1.2) says they are. A JSON string is a valid
+// YAML double-quoted scalar and means the same in every version.
 func scalarText(s string) string {
-	if plainSafe.MatchString(s) {
-		var back any
-		if yaml.Unmarshal([]byte(s), &back) == nil {
-			if bs, ok := back.(string); ok && bs == s {
-				return s
-			}
-		}
-	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
@@ -511,9 +557,9 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 			if err := c.editFlow(v, func(n *yaml.Node) error {
 				for _, p := range pairs {
 					if j := mapIndex(n, p.k); j >= 0 {
-						n.Content[j+1] = strNode(p.v)
+						n.Content[j+1] = valueNode(p.v)
 					} else {
-						n.Content = append(n.Content, strNode(p.k), strNode(p.v))
+						n.Content = append(n.Content, strNode(p.k), valueNode(p.v))
 					}
 				}
 				return nil

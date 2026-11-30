@@ -9,6 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // These tests pin the contract of LabelsPostRender.Run: it adds the krateo labels (and the
@@ -40,14 +41,14 @@ func runPostRender(t *testing.T, pr *LabelsPostRender, in string) string {
 
 // labelBlockAt is the labels the post-renderer above writes, at the given indent.
 func labelBlockAt(indent string) string {
-	return indent + "krateo.io/composition-id: uid-1\n" +
-		indent + "krateo.io/composition-group: composition.krateo.io\n" +
-		indent + "krateo.io/composition-installed-version: v1-0-0\n" +
-		indent + "krateo.io/composition-resource: things\n" +
-		indent + "krateo.io/composition-name: comp\n" +
-		indent + "krateo.io/composition-namespace: ns-test\n" +
-		indent + "krateo.io/composition-kind: Thing\n" +
-		indent + "krateo.io/krateo-namespace: krateo-system\n"
+	return indent + "krateo.io/composition-id: \"uid-1\"\n" +
+		indent + "krateo.io/composition-group: \"composition.krateo.io\"\n" +
+		indent + "krateo.io/composition-installed-version: \"v1-0-0\"\n" +
+		indent + "krateo.io/composition-resource: \"things\"\n" +
+		indent + "krateo.io/composition-name: \"comp\"\n" +
+		indent + "krateo.io/composition-namespace: \"ns-test\"\n" +
+		indent + "krateo.io/composition-kind: \"Thing\"\n" +
+		indent + "krateo.io/krateo-namespace: \"krateo-system\"\n"
 }
 
 var krateoLineRE = regexp.MustCompile(`^\s*(krateo\.io/(composition-[a-z-]+|krateo-namespace|traceparent|tracestate)): `)
@@ -557,6 +558,63 @@ func TestRun_PortalChartFixture(t *testing.T) {
 		delete(bm, "metadata")
 		if !equalAny(bm, after[i]) {
 			t.Errorf("doc %d (%v %v): content outside metadata changed", i, bm["kind"], md["name"])
+		}
+	}
+}
+
+// TestRun_ValuesReadAsStringsUnderYAML11: Helm and the apiserver read manifests with YAML 1.1
+// rules (sigs.k8s.io/yaml), where a plain `on`, `Yes`, `n`, `null`, `~`, `0755` or `1e3` is a
+// bool, null or number, not a string. yaml.v3 (YAML 1.2) resolves some of them as strings, so
+// writing them plain passed a yaml.v3-only check and produced objects the apiserver refuses.
+// Composition names, namespaces and kinds feed the label values, so every awkward value is
+// used as each of them and must come back as a Go string equal to the input.
+func TestRun_ValuesReadAsStringsUnderYAML11(t *testing.T) {
+	values := []string{"on", "Yes", "n", "null", "~", "0755", "1e3", "true", "", "off", "No", "y", "1_000", "0x1F", ".inf", "2001-12-14"}
+	for _, v := range values {
+		for _, field := range []string{"name", "namespace", "kind"} {
+			pr := bytesTestPostRender().WithTraceparent(v+"-tp", v)
+			switch field {
+			case "name":
+				pr.CompositionName = v
+			case "namespace":
+				pr.CompositionNamespace = v
+				pr.KrateoNamespace = v
+			case "kind":
+				pr.CompositionGVK.Kind = v
+			}
+			for _, in := range []string{
+				"apiVersion: composition.krateo.io/v1\nkind: Thing\nmetadata:\n  name: x\n",
+				"apiVersion: composition.krateo.io/v1\nkind: Thing\nmetadata:\n  name: x\n  labels:\n    a: b\n  annotations:\n    c: d\n",
+				"apiVersion: composition.krateo.io/v1\nkind: Thing\n",
+				"{apiVersion: composition.krateo.io/v1, kind: Thing, metadata: {name: x, labels: {a: b}}}\n",
+			} {
+				res, err := pr.Run(bytes.NewBufferString(in))
+				if err != nil {
+					t.Errorf("value %q as composition %s: Run refused: %v\ninput:\n%s", v, field, err, in)
+					continue
+				}
+				out := res.String()
+				var got map[string]any
+				if err := sigsyaml.Unmarshal([]byte(out), &got); err != nil {
+					t.Errorf("value %q as %s: does not decode: %v\n%s", v, field, err, out)
+				}
+				md := got["metadata"].(map[string]any)
+				labels, annotations := md["labels"].(map[string]any), md["annotations"].(map[string]any)
+				want := map[string]string{
+					"name": "krateo.io/composition-name", "namespace": "krateo.io/composition-namespace", "kind": "krateo.io/composition-kind",
+				}[field]
+				if s, ok := labels[want].(string); !ok || s != v {
+					t.Errorf("value %q as composition %s: label %s decodes as %#v, want the string %q\n%s", v, field, want, labels[want], v, out)
+				}
+				if field == "namespace" {
+					if s, ok := labels["krateo.io/krateo-namespace"].(string); !ok || s != v {
+						t.Errorf("value %q: krateo-namespace decodes as %#v\n%s", v, labels["krateo.io/krateo-namespace"], out)
+					}
+				}
+				if s, ok := annotations["krateo.io/tracestate"].(string); v != "" && (!ok || s != v) {
+					t.Errorf("value %q: tracestate annotation decodes as %#v", v, annotations["krateo.io/tracestate"])
+				}
+			}
 		}
 	}
 }

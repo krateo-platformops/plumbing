@@ -19,10 +19,10 @@ func TestLabelsPostRender_Traceparent(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	s := out.String()
-	if !strings.Contains(s, "krateo.io/traceparent: "+tp) {
+	if !strings.Contains(s, "krateo.io/traceparent: \""+tp+"\"") {
 		t.Fatalf("traceparent annotation missing on krateo resource:\n%s", s)
 	}
-	if !strings.Contains(s, "krateo.io/tracestate: vendor=state") {
+	if !strings.Contains(s, "krateo.io/tracestate: \"vendor=state\"") {
 		t.Fatalf("tracestate annotation missing on krateo resource:\n%s", s)
 	}
 
@@ -40,7 +40,7 @@ func TestLabelsPostRender_Traceparent(t *testing.T) {
 		t.Fatalf("traceparent must NOT be stamped on a leaf k8s resource:\n%s", outSvc.String())
 	}
 	// ...but the composition labels still apply to every child, krateo or not.
-	if !strings.Contains(outSvc.String(), "krateo.io/composition-name: comp") {
+	if !strings.Contains(outSvc.String(), "krateo.io/composition-name: \"comp\"") {
 		t.Fatalf("composition labels must still be applied to leaf resources:\n%s", outSvc.String())
 	}
 
