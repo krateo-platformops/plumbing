@@ -90,7 +90,7 @@ func (g *repoGetter) resolve(ctx context.Context, opts GetOptions) (GetOptions, 
 		return GetOptions{}, fmt.Errorf("invalid chart url: %s", u.String())
 	}
 
-	return GetOptions{
+	chartOpts := GetOptions{
 		URI:                   u.String(),
 		Version:               res.Version,
 		Repo:                  res.Name,
@@ -98,7 +98,50 @@ func (g *repoGetter) resolve(ctx context.Context, opts GetOptions) (GetOptions, 
 		Username:              opts.Username,
 		Password:              opts.Password,
 		PassCredentialsAll:    opts.PassCredentialsAll,
-	}, nil
+	}
+	// The index names the chart's URL, so it decides where the download goes: the repo's
+	// credentials follow only if that URL may receive them. Every later request for this chart
+	// (the chart itself, its .prov) is built from chartOpts.
+	if !mayPassCredentials(opts.URI, chartOpts.URI, opts.PassCredentialsAll) {
+		chartOpts.Username, chartOpts.Password = "", ""
+	}
+	return chartOpts, nil
+}
+
+// mayPassCredentials reports whether credentials configured for repoURI may be sent to target:
+// only when both have the same origin, or when passAll is set (Helm's --pass-credentials).
+func mayPassCredentials(repoURI, target string, passAll bool) bool {
+	return passAll || sameOrigin(repoURI, target)
+}
+
+// sameOrigin reports whether two URLs share scheme, host and port, default ports normalised
+// (https 443, http 80) and the scheme and host compared case-insensitively. An unparsable URL
+// or one without a host is never the same origin.
+func sameOrigin(a, b string) bool {
+	oa, ok := originOf(a)
+	if !ok {
+		return false
+	}
+	ob, ok := originOf(b)
+	return ok && oa == ob
+}
+
+func originOf(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port, true
 }
 
 func isHTTP(uri string) bool {

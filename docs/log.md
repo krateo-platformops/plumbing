@@ -9,6 +9,16 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-01 — `helm/getter`: chart downloads send repo credentials only to the repo's own origin
+  (plumbing#254)**: for an `https://` chart repo with credentials, `resolve` read `index.yaml` and then
+  fetched the chart at the URL the index lists, which may be absolute on another host, port or scheme, with
+  the same Username/Password. One function, `mayPassCredentials` (over `sameOrigin`: scheme, host and port,
+  default ports normalised, host case-insensitive), now decides in `resolve`, and the chart and `.prov`
+  requests are built from its result: a different origin (including https to http on the same host) is
+  fetched without credentials unless `PassCredentialsAll` is set, mirroring Helm's `--pass-credentials`. A
+  relative chart URL resolves against the repo and keeps them. `CheckRedirect` now compares origins rather
+  than hosts. Tests: other-origin chart receives no `Authorization`, `PassCredentialsAll` sends it, relative
+  URL keeps it, and `sameOrigin` table.
 - **2026-11-30 — `crdgen`: generated CRDs no longer carry the apiserver-owned top-level `status`
   block (plumbing#251)**: `Generate`, `GenerateWithWarnings` and `GenerateWithDiagnostics` serialised the
   whole `apiextensionsv1.CustomResourceDefinition` with `yaml.Marshal`, and `Status` is a struct, so
