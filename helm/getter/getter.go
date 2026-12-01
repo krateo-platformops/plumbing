@@ -126,7 +126,7 @@ func fetch(ctx context.Context, opts GetOptions) (io.Reader, error) {
 	// Strip credentials on cross-domain redirects unless PassCredentialsAll is true
 	if !opts.PassCredentialsAll {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			if len(via) > 0 && !sameOrigin(via[0].URL.String(), req.URL.String()) {
 				req.Header.Del("Authorization")
 			}
 			return nil

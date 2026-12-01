@@ -2,11 +2,13 @@ package getter
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -258,5 +260,105 @@ entries:
 				t.Errorf("expected URI %s, got %s", wantURI, finalURI)
 			}
 		})
+	}
+}
+
+// chartOnOtherOrigin starts a repo server whose index points at a chart on a second server (another
+// port, so another origin). It returns the repo URL and a func reporting the Authorization header
+// the chart server last saw.
+func chartOnOtherOrigin(t *testing.T) (repoURL string, chartAuth func() string, chartHit func() bool) {
+	t.Helper()
+	var mu sync.Mutex
+	var auth string
+	var hit bool
+	chart := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth, hit = r.Header.Get("Authorization"), true
+		mu.Unlock()
+		w.Write([]byte("fake-tgz-content"))
+	}))
+	t.Cleanup(chart.Close)
+	repoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "apiVersion: v1\nentries:\n  app:\n    - name: app\n      version: 1.0.0\n      urls: [%s/app-1.0.0.tgz]\n", chart.URL)
+	}))
+	t.Cleanup(repoSrv.Close)
+	return repoSrv.URL, func() string { mu.Lock(); defer mu.Unlock(); return auth },
+		func() bool { mu.Lock(); defer mu.Unlock(); return hit }
+}
+
+func TestRepoGetter_CredentialsNotSentToOtherOrigin(t *testing.T) {
+	repoURL, chartAuth, chartHit := chartOnOtherOrigin(t)
+	_, _, err := (&repoGetter{}).Get(context.Background(), GetOptions{
+		URI: repoURL, Repo: "app", Version: "1.0.0", Username: "admin", Password: "secret",
+	})
+	if err != nil {
+		t.Fatalf("anonymous chart download failed: %v", err)
+	}
+	if !chartHit() {
+		t.Fatal("chart server never reached")
+	}
+	if got := chartAuth(); got != "" {
+		t.Fatalf("chart on another origin received Authorization %q", got)
+	}
+}
+
+func TestRepoGetter_PassCredentialsAllSendsToOtherOrigin(t *testing.T) {
+	repoURL, chartAuth, _ := chartOnOtherOrigin(t)
+	_, _, err := (&repoGetter{}).Get(context.Background(), GetOptions{
+		URI: repoURL, Repo: "app", Version: "1.0.0", Username: "admin", Password: "secret",
+		PassCredentialsAll: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := chartAuth(), "Basic "+base64.StdEncoding.EncodeToString([]byte("admin:secret")); got != want {
+		t.Fatalf("Authorization = %q, want %q", got, want)
+	}
+}
+
+func TestRepoGetter_RelativeChartURLKeepsCredentials(t *testing.T) {
+	var mu sync.Mutex
+	var chartAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/index.yaml") {
+			w.Write([]byte("apiVersion: v1\nentries:\n  app:\n    - name: app\n      version: 1.0.0\n      urls: [app-1.0.0.tgz]\n"))
+			return
+		}
+		mu.Lock()
+		chartAuth = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Write([]byte("fake-tgz-content"))
+	}))
+	defer srv.Close()
+	_, _, err := (&repoGetter{}).Get(context.Background(), GetOptions{
+		URI: srv.URL, Repo: "app", Version: "1.0.0", Username: "admin", Password: "secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if chartAuth == "" {
+		t.Fatal("relative chart URL on the repo origin lost the credentials")
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"https://h", "https://h:443", true},
+		{"http://h/x", "http://h:80/y", true},
+		{"https://H.Example/a", "HTTPS://h.example/b", true},
+		{"https://h", "http://h", false},
+		{"https://h", "https://h:8443", false},
+		{"https://h", "https://other", false},
+		{"https://h:443", "http://h:443", false},
+		{"", "", false},
+	} {
+		if got := sameOrigin(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameOrigin(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
