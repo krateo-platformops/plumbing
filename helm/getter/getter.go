@@ -140,7 +140,7 @@ func fetch(ctx context.Context, opts GetOptions) (io.Reader, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, &HTTPStatusError{URL: redactURL(opts.URI), raw: opts.URI, StatusCode: resp.StatusCode, Status: resp.Status}
+		return nil, &HTTPStatusError{URL: redactURL(opts.URI), StatusCode: resp.StatusCode, Status: resp.Status}
 	}
 
 	size := int64(512)

@@ -32,7 +32,7 @@ var (
 //	if errors.As(err, &se) && se.StatusCode == http.StatusServiceUnavailable { ... }
 //
 // StatusCode is the status of the final response, after redirects. URL has no userinfo; Error()
-// keeps the message text the getter has always produced.
+// keeps the message text the getter has always produced, except that userinfo is removed.
 type HTTPStatusError struct {
 	// URL is the requested URL with any userinfo (user:password@) removed.
 	URL string
@@ -40,14 +40,10 @@ type HTTPStatusError struct {
 	StatusCode int
 	// Status is the response's status line text, e.g. "503 Service Unavailable".
 	Status string
-
-	// raw is the URL as requested, used only to keep Error() byte-identical to the message
-	// before this type existed.
-	raw string
 }
 
 func (e *HTTPStatusError) Error() string {
-	return fmt.Sprintf("failed to fetch %s : %s", e.raw, e.Status)
+	return fmt.Sprintf("failed to fetch %s : %s", e.URL, e.Status)
 }
 
 // redactURL removes userinfo from a URL; an unparsable URL is replaced by a placeholder, so no credential can survive.
@@ -55,6 +51,9 @@ func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "<invalid url>"
+	}
+	if u.User == nil {
+		return raw
 	}
 	u.User = nil
 	return u.String()

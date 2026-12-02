@@ -14,7 +14,8 @@ timestamp: 2026-08-07T00:00:00Z
   core-provider (#773/#774), which classifies retryable errors with `errors.As` and no string matching,
   could not tell a 503 or 429 from a 404. `fetch` now returns `*HTTPStatusError{URL, StatusCode, Status}`
   (status of the final response, after redirects); every wrapper in the getter uses `%w`, including the
-  `.prov` fetch, which used `%v`. `Error()` is byte-identical to the old message; `URL` has no userinfo.
+  `.prov` fetch, which used `%v`. `Error()` is byte-identical to the old message for any URL without userinfo; the message and `URL` no longer carry
+  userinfo.
   Consumers adopt with a version bump.
 - **2026-12-01 — `helm/getter`: chart downloads send repo credentials only to the repo's own origin
   (plumbing#254)**: for an `https://` chart repo with credentials, `resolve` read `index.yaml` and then

@@ -94,3 +94,21 @@ func TestHTTPStatusError_OKStillReturnsContent(t *testing.T) {
 		t.Errorf("body = %q", b)
 	}
 }
+
+func TestHTTPStatusError_MessageHasNoUserinfo(t *testing.T) {
+	srv := statusServer(404)
+	defer srv.Close()
+	uri := strings.Replace(srv.URL, "http://", "http://alice:s3cret@", 1) + "/x"
+	_, err := fetch(context.Background(), GetOptions{URI: uri})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, bad := range []string{"alice", "s3cret", "@"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("message %q contains %q", err.Error(), bad)
+		}
+	}
+	if want := "failed to fetch " + srv.URL + "/x : 404 Not Found"; err.Error() != want {
+		t.Errorf("got %q, want %q", err.Error(), want)
+	}
+}
