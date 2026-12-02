@@ -31,26 +31,26 @@ func runeOfLen(n int) string {
 }
 
 func TestTruncateNote_ByteExactBoundaries(t *testing.T) {
-	const max = EventsAPINoteLimit
-	if max != 1024 {
-		t.Fatalf("EventsAPINoteLimit is %d, the apiserver's NoteLengthLimit is 1024", max)
+	const limit = EventsAPINoteLimit
+	if limit != 1024 {
+		t.Fatalf("EventsAPINoteLimit is %d, the apiserver's NoteLengthLimit is 1024", limit)
 	}
 	for _, w := range []int{1, 2, 3, 4} {
 		unit := runeOfLen(w)
-		for _, n := range []int{max - 1, max, max + 1, max + 2, max + 3, max + 4, 5000, 100000} {
+		for _, n := range []int{limit - 1, limit, limit + 1, limit + 2, limit + 3, limit + 4, 5000, 100000} {
 			// n bytes (or the nearest below that is a whole number of runes), plus ASCII padding to hit n exactly.
 			s := strings.Repeat(unit, n/w) + strings.Repeat("a", n%w)
 			if len(s) != n {
 				t.Fatalf("setup: %d != %d", len(s), n)
 			}
-			got := TruncateNote(s, max)
-			if len(got) > max {
+			got := TruncateNote(s, limit)
+			if len(got) > limit {
 				t.Fatalf("w=%d n=%d: %d bytes", w, n, len(got))
 			}
 			if !utf8.ValidString(got) {
 				t.Fatalf("w=%d n=%d: not valid UTF-8", w, n)
 			}
-			if n <= max {
+			if n <= limit {
 				if got != s {
 					t.Fatalf("w=%d n=%d: a note that fits was changed", w, n)
 				}
@@ -64,7 +64,7 @@ func TestTruncateNote_ByteExactBoundaries(t *testing.T) {
 			if !strings.HasPrefix(s, head) {
 				t.Fatalf("w=%d n=%d: head is not a prefix", w, n)
 			}
-			if len(got) < max-(w-1) {
+			if len(got) < limit-(w-1) {
 				t.Fatalf("w=%d n=%d: cut more than one rune short of the cap (%d bytes)", w, n, len(got))
 			}
 		}
@@ -115,7 +115,7 @@ func TestTruncateNote_TinyCapAndNoCap(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	if TruncateNote("abc", 0) != "abc" || TruncateNote("abc", -1) != "abc" {
-		t.Fatal("max <= 0 means no cap")
+		t.Fatal("limit <= 0 means no cap")
 	}
 }
 
@@ -132,7 +132,7 @@ func TestCapNotes_FittingNotePassesByteForByteFormatAndArgsIncluded(t *testing.T
 		t.Fatalf("a 1024-byte note was changed (%d bytes)", len(s.notes[1]))
 	}
 	if CapNotes(s, 0) != s {
-		t.Fatal("max 0 must return the recorder unchanged")
+		t.Fatal("limit 0 must return the recorder unchanged")
 	}
 }
 

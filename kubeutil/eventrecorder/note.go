@@ -19,18 +19,18 @@ import (
 // note of 513 runes, and a 1024-byte note is stored.
 const EventsAPINoteLimit = 1024
 
-// TruncateNote returns s unchanged when len(s) <= max. Otherwise it returns a prefix of s, cut on a UTF-8
-// boundary, followed by a marker that names the original size, so the result is at most max BYTES.
-// When max is too small to hold the marker it returns a bare prefix cut on a UTF-8 boundary.
-// A max <= 0 means no cap.
-func TruncateNote(s string, max int) string {
-	if max <= 0 || len(s) <= max {
+// TruncateNote returns s unchanged when len(s) <= limit. Otherwise it returns a prefix of s, cut on a UTF-8
+// boundary, followed by a marker that names the original size, so the result is at most limit BYTES.
+// When limit is too small to hold the marker it returns a bare prefix cut on a UTF-8 boundary.
+// A limit <= 0 means no cap.
+func TruncateNote(s string, limit int) string {
+	if limit <= 0 || len(s) <= limit {
 		return s
 	}
 	marker := fmt.Sprintf("… (truncated, %d bytes in total)", len(s))
-	keep := max - len(marker)
+	keep := limit - len(marker)
 	if keep <= 0 {
-		marker, keep = "", max
+		marker, keep = "", limit
 	}
 	// s[keep] is the first byte dropped; a continuation byte there means keep splits a rune.
 	for keep > 0 && !utf8.RuneStart(s[keep]) {
@@ -41,16 +41,16 @@ func TruncateNote(s string, max int) string {
 
 type cappedRecorder struct {
 	record.EventRecorder
-	max int
+	limit int
 }
 
-// CapNotes wraps r so that every note it records is at most max bytes. A max <= 0 returns r unchanged.
+// CapNotes wraps r so that every note it records is at most limit bytes. A limit <= 0 returns r unchanged.
 // A note that fits is passed through byte-for-byte, format and arguments included.
-func CapNotes(r record.EventRecorder, max int) record.EventRecorder {
-	if r == nil || max <= 0 {
+func CapNotes(r record.EventRecorder, limit int) record.EventRecorder {
+	if r == nil || limit <= 0 {
 		return r
 	}
-	return &cappedRecorder{EventRecorder: r, max: max}
+	return &cappedRecorder{EventRecorder: r, limit: limit}
 }
 
 // Eventf formats the note the way the recorder would, and only when the result is over the cap does it
@@ -58,9 +58,9 @@ func CapNotes(r record.EventRecorder, max int) record.EventRecorder {
 // not expanded a second time.
 func (c *cappedRecorder) Eventf(regarding, related runtime.Object, eventtype, reason, action, note string, args ...interface{}) {
 	msg := fmt.Sprintf(note, args...)
-	if len(msg) <= c.max {
+	if len(msg) <= c.limit {
 		c.EventRecorder.Eventf(regarding, related, eventtype, reason, action, note, args...)
 		return
 	}
-	c.EventRecorder.Eventf(regarding, related, eventtype, reason, action, "%s", TruncateNote(msg, c.max))
+	c.EventRecorder.Eventf(regarding, related, eventtype, reason, action, "%s", TruncateNote(msg, c.limit))
 }
