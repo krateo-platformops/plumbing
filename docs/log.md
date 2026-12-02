@@ -9,6 +9,13 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-02 — `helm/getter`: a non-2xx response is a typed `HTTPStatusError` (plumbing#256)**: the
+  http getter's `fetch` (chart, `.tgz` and `index.yaml` requests) reported a bad status only as text, so
+  core-provider (#773/#774), which classifies retryable errors with `errors.As` and no string matching,
+  could not tell a 503 or 429 from a 404. `fetch` now returns `*HTTPStatusError{URL, StatusCode, Status}`
+  (status of the final response, after redirects); every wrapper in the getter uses `%w`, including the
+  `.prov` fetch, which used `%v`. `Error()` is byte-identical to the old message; `URL` has no userinfo.
+  Consumers adopt with a version bump.
 - **2026-12-01 — `helm/getter`: chart downloads send repo credentials only to the repo's own origin
   (plumbing#254)**: for an `https://` chart repo with credentials, `resolve` read `index.yaml` and then
   fetched the chart at the URL the index lists, which may be absolute on another host, port or scheme, with

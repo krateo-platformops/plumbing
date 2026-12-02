@@ -52,7 +52,7 @@ func fetchSignedHTTP(ctx context.Context, opts GetOptions, chartURI string) (*si
 	o.URI = chartURI + ".prov"
 	prov, err := fetchBytes(ctx, o)
 	if err != nil {
-		return nil, fmt.Errorf("%w: fetching %s.prov: %v", ErrProvenance, path.Base(u.Path), err)
+		return nil, fmt.Errorf("%w: fetching %s.prov: %w", ErrProvenance, path.Base(u.Path), err)
 	}
 	return &signedChart{chart: chart, prov: prov, fileName: path.Base(u.Path), resolvedURI: chartURI}, nil
 }
