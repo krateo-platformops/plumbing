@@ -23,6 +23,9 @@ type ThrottledRecorder struct {
 	maxSilence time.Duration
 	now        func() time.Time
 	signatures map[string]eventState
+	// noteCap, when > 0, caps the formatted note in bytes BEFORE it is hashed and forwarded, so the
+	// throttle compares exactly what the apiserver would store (see CapNotes). Zero: no cap.
+	noteCap int
 }
 
 var _ record.EventRecorder = (*ThrottledRecorder)(nil)
@@ -67,6 +70,7 @@ func (t *ThrottledRecorder) Eventf(regarding runtime.Object, related runtime.Obj
 	}
 
 	message := fmt.Sprintf(note, args...)
+	message = TruncateNote(message, t.noteCap)
 	key := eventKey(regarding, related, eventType, reason, action)
 	sig := hashString(message)
 	now := t.now()
