@@ -3,6 +3,7 @@ package eventrecorder
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/ptr"
@@ -15,6 +16,9 @@ import (
 
 const throttledRecorderMaxSilenceEnvKey = "EVENTRECORDER_MAX_SILENCE"
 
+// Create returns an events.k8s.io/v1 recorder (k8s.io/client-go/tools/events) whose notes are capped at
+// EventsAPINoteLimit bytes: the apiserver refuses a longer note and the Event would be lost (see note.go).
+// A note that fits is recorded unchanged. CreateWithThrottle builds on it, so it is capped too.
 func Create(ctx context.Context, rc *rest.Config, recorderName string, logger *klog.Logger) (record.EventRecorder, error) {
 	if rc == nil {
 		return nil, fmt.Errorf("rest.Config cannot be nil")
@@ -41,7 +45,7 @@ func Create(ctx context.Context, rc *rest.Config, recorderName string, logger *k
 	if err != nil {
 		return nil, err
 	}
-	return eventBroadcaster.NewRecorder(eventScheme, recorderName), nil
+	return CapNotes(eventBroadcaster.NewRecorder(eventScheme, recorderName), EventsAPINoteLimit), nil
 }
 
 // CreateWithThrottle creates a standard Kubernetes EventRecorder and wraps it
@@ -59,5 +63,15 @@ func CreateWithThrottle(ctx context.Context, rc *rest.Config, recorderName strin
 	}
 
 	maxSilence := env.Duration(throttledRecorderMaxSilenceEnvKey, defaultMaxSilence)
-	return NewStateAwareRecorderWithMaxSilence(recorder, maxSilence), nil
+	// The throttle caps the note itself before it hashes it, so two long notes that differ only after the
+	// cap compare equal exactly when the capped text (marker included, which names the original length)
+	// is equal: the throttle dedupes on what is stored and shown.
+	return throttleCapped(recorder, maxSilence), nil
+}
+
+// throttleCapped is the throttle CreateWithThrottle returns: it caps the note itself (see noteCap).
+func throttleCapped(capped record.EventRecorder, maxSilence time.Duration) *ThrottledRecorder {
+	t := NewStateAwareRecorderWithMaxSilence(capped, maxSilence)
+	t.noteCap = EventsAPINoteLimit
+	return t
 }

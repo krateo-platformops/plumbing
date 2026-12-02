@@ -9,6 +9,23 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-02 — `kubeutil/eventrecorder`: `Create` and `CreateWithThrottle` return recorders that cap the
+  note at 1024 bytes (core-provider#793)**: the apiserver refuses an events.k8s.io/v1 Event whose note is
+  over 1024 BYTES (`pkg/apis/core/validation/events.go:184`, in the branch for an Event with `EventTime`
+  set, which is every Event `k8s.io/client-go/tools/events` writes). The Event never reached the cluster;
+  only the producer's log recorded it, as client-go's `Server rejected event (will not retry!)`
+  (`tools/events/event_broadcaster.go:270`). Measured on a real apiserver (envtest v1.36.0): a 1024-byte
+  note is stored, a 1025-byte note is refused, and so is a 1025-byte note of 513 runes (the cap counts
+  bytes); a legacy core/v1 recorder (`tools/record`) stores 1025 bytes untouched, so it gets no cap. Every
+  consumer that formats an error into a note (`kubeutil/event.APIRecorder`, core-provider's
+  CompositionDefinitions controller, the composition-dynamic-controller) was exposed. New:
+  `EventsAPINoteLimit`, `TruncateNote` (byte-counted, cut on a UTF-8 boundary, ends in
+  `… (truncated, N bytes in total)` inside the cap) and `CapNotes` (caps the FINAL formatted note; a note
+  that fits is passed with its format and arguments untouched). `ThrottledRecorder` built by
+  `CreateWithThrottle` caps before it hashes, so it dedupes on what is stored: two long notes that differ
+  only after the cap dedupe together when their total length is equal (same marker) and not otherwise.
+  `NewStateAwareRecorder` and `NewThrottledRecorder` take any inner recorder and are unchanged. Consumers
+  adopt with a version bump, no code change.
 - **2026-12-02 — `helm/getter`: a non-2xx response is a typed `HTTPStatusError` (plumbing#256)**: the
   http getter's `fetch` (chart, `.tgz` and `index.yaml` requests) reported a bad status only as text, so
   core-provider (#773/#774), which classifies retryable errors with `errors.As` and no string matching,
