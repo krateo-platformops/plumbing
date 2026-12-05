@@ -49,10 +49,21 @@ $(SETUP_ENVTEST): | $(LOCALBIN)
 helm4-check: ## Build, vet and test the nested module helm4/ (unit tests, race detector).
 	cd helm4 && go build ./... && go vet ./... && go test ./... -race -count=1
 
+# The number of TestEnvtest* tests in helm4/. hack/run-envtest.sh requires exactly this many to PASS and
+# none to skip, so the step cannot report `ok` for a run in which they did not execute. Change it with
+# the tests. (The previous recipe wrote `KUBEBUILDER_ASSETS=... go vet && go test`: the variable
+# prefix applied to go vet ONLY, so go test ran without it and every test skipped.)
+HELM4_ENVTEST_COUNT ?= 10
+
 .PHONY: helm4-envtest
-helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests.
-	cd helm4 && KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
-		go vet -tags envtest ./... && go test -tags envtest ./... -race -count=1
+helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fail-closed.
+	@set -euo pipefail; \
+	assets="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	if [ -z "$$assets" ] || [ ! -d "$$assets" ]; then \
+		echo "setup-envtest returned no usable assets directory ('$$assets'): refusing to run tests that would skip" >&2; exit 1; \
+	fi; \
+	(cd helm4 && go vet -tags envtest ./...); \
+	KUBEBUILDER_ASSETS="$$assets" EXPECTED_ENVTEST=$(HELM4_ENVTEST_COUNT) helm4/hack/run-envtest.sh
 
 .PHONY: test-envtest
 test-envtest: setup-envtest ## Run the envtest (real-apiserver) functional cache-staleness tests.

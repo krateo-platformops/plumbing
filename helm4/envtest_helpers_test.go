@@ -50,8 +50,14 @@ func TestMain(m *testing.M) {
 
 func restConfig(t *testing.T) *rest.Config {
 	t.Helper()
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
+	// FAIL-CLOSED. Under the envtest build tag a missing apiserver is an error, never a skip: a skip
+	// reports `ok` for a run in which no envtest test executed, which is what happened in CI when the
+	// assets path came back empty (plumbing#260 review). hack/run-envtest.sh additionally counts the
+	// tests that ran.
+	if a := os.Getenv("KUBEBUILDER_ASSETS"); a == "" {
+		t.Fatal("KUBEBUILDER_ASSETS is empty: the envtest tests need a kube-apiserver and etcd (run via make helm4-envtest)")
+	} else if st, err := os.Stat(a); err != nil || !st.IsDir() {
+		t.Fatalf("KUBEBUILDER_ASSETS=%q is not a directory: %v", a, err)
 	}
 	envOnce.Do(func() {
 		envInst = &envtest.Environment{}
