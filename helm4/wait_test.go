@@ -329,9 +329,9 @@ func TestKrateoStatusStaleReadyIsInProgress(t *testing.T) {
 	}
 }
 
-// TestKrateoStatusNotYetReported: neither observedGeneration nor Ready. On a kind whose CRD has a status
-// subresource that is a child nobody reconciled yet (InProgress); on one without it, a config kind that
-// never reports (kstatus: Current). The subresource answer is NOT asked when the object already says
+// TestKrateoStatusNotYetReported: neither observedGeneration nor Ready. On a kind whose CRD carries the
+// readiness label that is a child nobody reconciled yet (InProgress); on one without it kstatus' default
+// (Current). The label is NOT asked when the object already says
 // something, and an unanswerable question is not read as ready.
 func TestKrateoStatusNotYetReported(t *testing.T) {
 	asked := 0
@@ -346,10 +346,10 @@ func TestKrateoStatusNotYetReported(t *testing.T) {
 		return res.Status
 	}
 	if got := run(krateoCR(), with(true, nil)); got != status.InProgressStatus {
-		t.Errorf("no status, CRD has a status subresource: %s, want InProgress", got)
+		t.Errorf("no status, CRD carries the label: %s, want InProgress", got)
 	}
 	if got := run(krateoCR(), with(false, nil)); got != status.CurrentStatus {
-		t.Errorf("no status, CRD has no status subresource: %s, want Current", got)
+		t.Errorf("no status, CRD without the label: %s, want Current", got)
 	}
 	if got := run(krateoCR(), with(false, errors.New("forbidden"))); got != status.InProgressStatus {
 		t.Errorf("CRD unreadable: %s, want InProgress, never Current", got)
@@ -376,10 +376,10 @@ func TestKrateoStatusNotYetReported(t *testing.T) {
 	}
 }
 
-// TestKrateoReaderDecidesFromTheCRD: through the reader, the verdict follows the CRD's status
-// subresource, not the object: a config object that happens to carry some status is still a config kind
-// when its CRD has none, and a fresh object with an empty status is not yet reported when its CRD has one.
-// The CRD is read once per GroupVersionKind.
+// TestKrateoReaderDecidesFromTheCRD: through the reader, the verdict follows the CRD's readiness label,
+// not the object and not the CRD's status subresource (both CRDs here declare one): an unlabelled kind
+// reads Current with or without a status, a labelled kind with an empty status is not yet reported.
+// The CRD is read once per GroupVersionKind, the unlabelled answer cached too.
 func TestKrateoReaderDecidesFromTheCRD(t *testing.T) {
 	gv := schema.GroupVersion{Group: "x.krateo.io", Version: "v1"}
 	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{gv})
@@ -390,11 +390,13 @@ func TestKrateoReaderDecidesFromTheCRD(t *testing.T) {
 	r := newKrateoStatusReader(func() (meta.RESTMapper, error) { return m, nil }, nil)
 	r.crdFn = func(_ context.Context, name string) (*unstructured.Unstructured, error) {
 		reads[name]++
-		ver := map[string]any{"name": "v1"}
+		// Both CRDs declare a status subresource; only the labelled one reports readiness.
+		ver := map[string]any{"name": "v1", "subresources": map[string]any{"status": map[string]any{}}}
+		crd := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"versions": []any{ver}}}}
 		if name == "withstatuss.x.krateo.io" {
-			ver["subresources"] = map[string]any{"status": map[string]any{}}
+			crd.SetLabels(map[string]string{conditions.LabelReportsReadiness: conditions.LabelReportsReadinessValue})
 		}
-		return &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"versions": []any{ver}}}}, nil
+		return crd, nil
 	}
 	obj := func(kind string, st map[string]any) *unstructured.Unstructured {
 		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "x.krateo.io/v1", "kind": kind, "metadata": map[string]any{"name": "o", "namespace": "ns"}}}
@@ -412,13 +414,13 @@ func TestKrateoReaderDecidesFromTheCRD(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		if got := read(obj("WithStatus", map[string]any{})); got != status.InProgressStatus {
-			t.Errorf("empty status on a kind WITH a status subresource: %s, want InProgress", got)
+			t.Errorf("empty status on a kind whose CRD carries the readiness label: %s, want InProgress", got)
 		}
 		if got := read(obj("NoStatus", map[string]any{"note": "a controller-less kind that happens to carry a status"})); got != status.CurrentStatus {
-			t.Errorf("a status on a kind WITHOUT a status subresource: %s, want Current", got)
+			t.Errorf("a status on a kind whose CRD has a status subresource but no label: %s, want Current", got)
 		}
 		if got := read(obj("NoStatus", nil)); got != status.CurrentStatus {
-			t.Errorf("no status on a kind WITHOUT a status subresource: %s, want Current", got)
+			t.Errorf("no status on a kind whose CRD has a status subresource but no label: %s, want Current", got)
 		}
 	}
 	if reads["withstatuss.x.krateo.io"] != 1 || reads["nostatuss.x.krateo.io"] != 1 {

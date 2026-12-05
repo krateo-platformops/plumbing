@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/plumbing/conditions"
 	releasecommon "helm.sh/helm/v4/pkg/release/common"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -159,10 +160,10 @@ func TestEnvtestInstallWaitsUntilEveryChildIsReady(t *testing.T) {
 
 func makeCRD(t *testing.T, c *Client, group, kind, plural string) schema.GroupVersionResource {
 	t.Helper()
-	return makeCRDWith(t, c, group, kind, plural, false)
+	return makeCRDWith(t, c, group, kind, plural, false, nil)
 }
 
-func makeCRDWith(t *testing.T, c *Client, group, kind, plural string, statusSubresource bool) schema.GroupVersionResource {
+func makeCRDWith(t *testing.T, c *Client, group, kind, plural string, statusSubresource bool, labels map[string]string) schema.GroupVersionResource {
 	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
@@ -176,6 +177,9 @@ func makeCRDWith(t *testing.T, c *Client, group, kind, plural string, statusSubr
 			}},
 		},
 	}}
+	if labels != nil {
+		crd.SetLabels(labels)
+	}
 	if statusSubresource {
 		v := crd.Object["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
 		v["subresources"] = map[string]any{"status": map[string]any{}}
@@ -552,8 +556,20 @@ func requireWatched(t *testing.T, who string, calls map[string]bool, res string)
 // sha256:647113298d99bcf9e3161532025f38689e83610ae3e07c132c58ffd8502fe5fc), unmodified. It has no status
 // subresource and no status schema: a controller-less config kind.
 func authnServiceAccountCRD(t *testing.T) *unstructured.Unstructured {
+	return crdFromTestdata(t, "testdata/authn-crds-0.61.0/serviceaccounts.yaml")
+}
+
+// cardCRD is the REAL cards.widgets.templates.krateo.io CRD from the published frontend-crds chart 1.8.143
+// (helm pull oci://ghcr.io/krateo-platformops/charts/frontend-crds --version 1.8.143, digest
+// sha256:846b7195e6aad916cec26de99f77bdb6987bebab833a944d65d7a73567a7641e), unmodified. It declares a
+// status subresource and carries no readiness label, like every widget kind: objects of it never report.
+func cardCRD(t *testing.T) *unstructured.Unstructured {
+	return crdFromTestdata(t, "testdata/frontend-crds-1.8.143/cards.yaml")
+}
+
+func crdFromTestdata(t *testing.T, path string) *unstructured.Unstructured {
 	t.Helper()
-	data, err := os.ReadFile("testdata/authn-crds-0.61.0/serviceaccounts.yaml")
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,20 +580,29 @@ func authnServiceAccountCRD(t *testing.T) *unstructured.Unstructured {
 	return &crd
 }
 
-// TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject: the CRD decides which Krateo kinds can be
-// waited on. The real authn ServiceAccount (no status subresource) reads Current with an empty status, so an
-// install that renders one does not time out; a kind WITH a status subresource and an object that has not
-// been reconciled is not yet reported and times out until its controller writes a status. And a Ready that
-// predates the spec (observedGeneration < generation) is not ready.
-func TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject(t *testing.T) {
+// TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled: the readiness label on the CRD decides
+// which kinds are waited on for a first report. The real authn ServiceAccount (no status subresource, no
+// label) and the real widgets Card (a status subresource, NO label: the regression authn measured on 057,
+// where 84 of 263 CRDs declare a subresource and have objects that never report) read Current with an empty
+// status, so an install that renders them does not time out. A composition-like kind WITH the label and an
+// object that has not been reconciled is not yet reported and times out until its controller writes a
+// status. And a Ready that predates the spec (observedGeneration < generation) is not ready.
+func TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled(t *testing.T) {
 	c, ns := newTestClient(t)
 	crd := authnServiceAccountCRD(t)
 	createCRD(t, c, crd, "serviceaccount.authn.krateo.io", "serviceaccounts")
 	versions, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
-	if _, has := versions[0].(map[string]any)["subresources"]; has {
-		t.Fatal("the authn CRD is expected to have no subresources")
+	if _, has := versions[0].(map[string]any)["subresources"]; has || len(crd.GetLabels()) != 0 {
+		t.Fatal("the authn CRD is expected to have no subresources and no labels")
 	}
-	compGVR := makeCRDWith(t, c, "composition.test.krateo.io", "Thing", "things", true)
+	card := cardCRD(t)
+	cv, _, _ := unstructured.NestedSlice(card.Object, "spec", "versions")
+	if _, has := cv[len(cv)-1].(map[string]any)["subresources"]; !has || card.GetLabels()[conditions.LabelReportsReadiness] != "" {
+		t.Fatal("the Card CRD is expected to declare a status subresource and carry no readiness label")
+	}
+	createCRD(t, c, card, "widgets.templates.krateo.io", "cards")
+	compGVR := makeCRDWith(t, c, "composition.test.krateo.io", "Thing", "things", true,
+		map[string]string{conditions.LabelReportsReadiness: conditions.LabelReportsReadinessValue})
 	makeCRD(t, c, "test.krateo.io", "Widget", "widgets")
 
 	install := func(rel, tmpl string, timeout time.Duration) (time.Duration, error) {
@@ -591,11 +616,16 @@ func TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject(t *testing.T) {
 		t.Errorf("a controller-less authn ServiceAccount: err %v after %s, want ready at once", err, took)
 	}
 
+	cardCR := "apiVersion: widgets.templates.krateo.io/" + cardVersion(card) + "\nkind: Card\nmetadata:\n  name: c\nspec:\n  resourcesRefs: {items: []}\n  widgetData: {items: []}\n"
+	if took, err := install("card", cardCR, 30*time.Second); err != nil || took > 20*time.Second {
+		t.Errorf("a widgets Card (status subresource, no label): err %v after %s, want ready at once", err, took)
+	}
+
 	thing := "apiVersion: composition.test.krateo.io/v1\nkind: Thing\nmetadata:\n  name: new\nspec: {}\n"
 	_, err := install("new", thing, 4*time.Second)
 	var we *WaitError
 	if !errors.As(err, &we) || !we.TimedOut || !strings.Contains(we.Error(), "not yet reported") {
-		t.Errorf("a new child whose CRD has a status subresource: err = %v, want a timed-out wait saying not yet reported", err)
+		t.Errorf("a new child whose CRD carries the readiness label: err = %v, want a timed-out wait saying not yet reported (labelled CRD)", err)
 	}
 	// ... and is ready once its controller reports (played by the test).
 	done := make(chan error, 1)
@@ -636,4 +666,9 @@ func TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject(t *testing.T) {
 	if _, err := install("fresh", fresh, 30*time.Second); err != nil {
 		t.Errorf("a Ready for the current generation: %v", err)
 	}
+}
+
+func cardVersion(crd *unstructured.Unstructured) string {
+	vs, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
+	return vs[len(vs)-1].(map[string]any)["name"].(string)
 }

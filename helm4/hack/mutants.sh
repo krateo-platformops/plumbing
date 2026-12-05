@@ -99,8 +99,18 @@ run timeout-defaulted wait.go '	if d <= 0 {
 		return ErrTimeoutRequired
 	}' '' 'TestTimeoutIsMandatory' ""
 run stale-generation-check-dropped wait.go '	if hasOG && og < u.GetGeneration() {' '	if false && hasOG && og < u.GetGeneration() {' 'TestKrateoStatusStaleReadyIsInProgress|TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject' envtest
-run not-yet-reported-reads-current wait.go '		if sub {' '		if false && sub {' 'TestKrateoStatusNotYetReported|TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject' envtest
-run subresource-decided-from-the-object wait.go 'func() (bool, error) { return r.hasStatusSubresource(ctx, u.GroupVersionKind()) }' 'func() (bool, error) { _, has, _ := unstructured.NestedMap(u.Object, "status"); return has, nil }' 'TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject' envtest
+run not-yet-reported-reads-current wait.go '		if reports {' '		if false && reports {' 'TestKrateoStatusNotYetReported|TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled' envtest
+run label-check-dropped wait.go '		if reports {' '		if true || reports {' 'TestKrateoStatusNotYetReported|TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled' envtest
+run subresource-honoured-instead-of-the-label wait.go '	labelled := conditions.ReportsReadiness(crd.GetLabels())' '	labelled := func() bool {
+		vs, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
+		for _, v := range vs {
+			if _, ok, _ := unstructured.NestedMap(v.(map[string]any), "subresources", "status"); ok {
+				return true
+			}
+		}
+		return false
+	}()' 'TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled' envtest
+run readiness-decided-from-the-object wait.go 'func() (bool, error) { return r.reportsReadiness(ctx, u.GroupVersionKind()) }' 'func() (bool, error) { _, has, _ := unstructured.NestedMap(u.Object, "status"); return has, nil }' 'TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled' envtest
 run terminal-reasons-copied-locally wait.go 'func str(m map[string]any, k string) string {' 'var localCopy = []string{"CreateFailed", "UpdateFailed", "InstallFailing"}
 
 func str(m map[string]any, k string) string {' 'TestNoLocalCopyOfTheTerminalReasons' ""
