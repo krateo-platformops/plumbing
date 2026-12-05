@@ -9,6 +9,13 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — helm4: deliberate Ready reasons are Current (`ZeroEvidence`), via conditions v1.126.0**:
+  `helm4/wait.go` replaces the `TerminalByDesign` special case with `conditions.IsDeliberateReadyReason`, so
+  `Ready=Unknown/ZeroEvidence` (written by the cdc when none of a composition's children can be assessed, already
+  accepted by installer's readiness gate) is Current instead of sitting out the timeout, and
+  `TerminalByDesign`/False stays Current. `CreateOutcomeUnknown` left the terminal table in v1.126.0, so
+  `Ready=False/CreateOutcomeUnknown` is now InProgress where it was Failed. helm4 requires root plumbing v1.126.0
+  (no `replace`). Intended tag: `helm4/v0.3.0`.
 - **2026-12-05 — conditions: the deliberate Ready reasons (`TerminalByDesign`, `ZeroEvidence`); `CreateOutcomeUnknown` is not terminal**:
   new `conditions/deliberate.go`, the counterpart of the terminal table: `DeliberateReadyReasons()` and
   `IsDeliberateReadyReason(status, reason)` over exactly two (reason, status) rows, `TerminalByDesign`/False and the
