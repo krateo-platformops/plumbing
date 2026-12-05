@@ -9,6 +9,11 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — helm4: requires conditions v1.127.0; paused objects with a pending spec change are Current**:
+  `helm4/go.mod` now requires root v1.127.0, so every helm4 consumer gets the Unknown/ReconcilePaused and
+  Unknown/ReconcileGracefullyPaused deliberate rows (core-provider#836). No reader code changed: the wait reader
+  already calls `IsDeliberateReadyReason`. Tests added; Ready=True/ReconcilePaused stays Current through the True
+  rule. Intended tag: helm4/v0.3.1.
 - **2026-12-05 — conditions: `Unknown/ReconcilePaused` and `Unknown/ReconcileGracefullyPaused` are deliberate Ready reasons (core-provider#836)**:
   new `ReasonReconcilePaused` and `ReasonReconcileGracefullyPaused`, and two more rows in the deliberate table
   (four in all). unstructured-runtime writes Ready=True/ReconcilePaused on every `krateo.io/paused` pass and
