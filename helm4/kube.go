@@ -68,9 +68,18 @@ func (k *enforcingKube) Update(original, target kube.ResourceList, options ...ku
 
 // GetWaiterWithOptions keeps Helm's wait options reachable through the wrapper: the actions look for
 // kube.InterfaceWaitOptions with a type assertion, which an embedded kube.Interface does not satisfy.
+// Under hookOnly it also gives the waiter the real WaitForDelete Helm's hookOnly waiter lacks
+// (deleteWaiter).
 func (k *enforcingKube) GetWaiterWithOptions(ws kube.WaitStrategy, opts ...kube.WaitOption) (kube.Waiter, error) {
-	if w, ok := k.Interface.(kube.InterfaceWaitOptions); ok {
-		return w.GetWaiterWithOptions(ws, opts...)
+	get := func(s kube.WaitStrategy) (kube.Waiter, error) {
+		if w, ok := k.Interface.(kube.InterfaceWaitOptions); ok {
+			return w.GetWaiterWithOptions(s, opts...)
+		}
+		return k.Interface.GetWaiter(s)
 	}
-	return k.Interface.GetWaiter(ws)
+	w, err := get(ws)
+	if err != nil || ws != kube.HookOnlyStrategy {
+		return w, err
+	}
+	return &deleteWaiter{Waiter: w, build: func() (kube.Waiter, error) { return get(kube.StatusWatcherStrategy) }}, nil
 }

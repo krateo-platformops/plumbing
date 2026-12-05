@@ -89,10 +89,9 @@ func (c *Client) Recover(ctx context.Context, name string, o RecoverConfig) (int
 	if err := c.refuseTargetHooks(cfg, name, target, pendingRel.Version); err != nil {
 		return 0, err
 	}
-	a, err := c.recoverAction(cfg, target, o)
+	a, err := c.recoverAction(ctx, cfg, target, o)
 	if err != nil {
 		return 0, err
 	}
-	_ = ctx
 	return target, wrapApplyError(a.Run(name))
 }

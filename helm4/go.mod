@@ -6,7 +6,8 @@ toolchain go1.26.10
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1
-	github.com/krateo-platformops/plumbing v1.121.0
+	github.com/fluxcd/cli-utils v1.2.2
+	github.com/krateo-platformops/plumbing v1.124.0
 	gopkg.in/yaml.v3 v3.0.1
 	helm.sh/helm/v4 v4.3.2
 	k8s.io/api v0.37.2
@@ -39,7 +40,6 @@ require (
 	github.com/exponent-io/jsonpath v0.0.0-20210407135951-1de76d718b3f // indirect
 	github.com/extism/go-sdk v1.7.1 // indirect
 	github.com/fatih/color v1.19.0 // indirect
-	github.com/fluxcd/cli-utils v1.2.2 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/go-errors/errors v1.5.1 // indirect
 	github.com/go-gorp/gorp/v3 v3.1.0 // indirect

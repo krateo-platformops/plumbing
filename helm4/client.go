@@ -21,6 +21,7 @@ type Client struct {
 	forceConflicts bool
 	validation     FieldValidation
 	discoveryCache bool
+	krateoGroups   []string
 	cache          *discoveryCache
 	driver         string
 

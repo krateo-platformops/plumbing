@@ -18,8 +18,19 @@ import (
 
 // WaitStrategy is how an operation waits for its children. It is MANDATORY on every operation
 // config: there is no default, so a caller chooses, and a config with the zero value is refused
-// (ErrWaitStrategyRequired) before anything is written. The status watcher's readers and the
-// timeout re-measurement are P2.2.
+// (ErrWaitStrategyRequired) before anything is written. What each path uses, and why:
+//
+//   - Install and Upgrade: WaitStatusWatcher (decision D4). They return once every child is ready, or
+//     fail within Timeout; a Krateo CR child is judged by its Ready condition (krateoStatusReader).
+//   - Rollback, Recover, Uninstall: WaitHookOnly. A rollback restores a revision that was already
+//     recorded, and the recovery of a stuck release must not hold the release pending-rollback for
+//     another Timeout; neither has a readiness the caller can act on (a restored child that is not
+//     ready is the reason it was rolled back). Uninstall has nothing to become ready, only to be gone,
+//     and hookOnly here carries a REAL WaitForDelete (deleteWaiter), so it waits for the children to be
+//     deleted, as Helm 3 did.
+//
+// The library does not choose for the caller: the config field is mandatory, and the doc above is the
+// contract the cdc is wired to in P2.3.
 type WaitStrategy string
 
 const (
@@ -94,9 +105,12 @@ type RecoverConfig struct {
 // that Helm 3 installed (no apply_method) stays on client-side apply on upgrade and on rollback, and
 // the revision is recorded as such (core-provider#734, P0.3).
 
-func (c *Client) installAction(cfg *action.Configuration, name string, o InstallConfig) (*action.Install, error) {
+func (c *Client) installAction(ctx context.Context, cfg *action.Configuration, name string, o InstallConfig) (*action.Install, error) {
 	ws, err := o.Wait.helm()
 	if err != nil {
+		return nil, err
+	}
+	if err := requireTimeout(o.Timeout); err != nil {
 		return nil, err
 	}
 	a := action.NewInstall(cfg)
@@ -106,15 +120,19 @@ func (c *Client) installAction(cfg *action.Configuration, name string, o Install
 	a.ForceReplace = false
 	a.DisableHooks = false
 	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
 	a.Replace, a.TakeOwnership, a.CreateNamespace, a.SkipCRDs = o.Replace, o.TakeOwnership, o.CreateNamespace, o.SkipCRDs
 	a.Description, a.Labels = o.Description, o.Labels
 	a.DisableOpenAPIValidation = true // as plumbing/helm/v3: it only moves the client-side validation, not the apiserver's
 	return a, nil
 }
 
-func (c *Client) upgradeAction(cfg *action.Configuration, o UpgradeConfig) (*action.Upgrade, error) {
+func (c *Client) upgradeAction(ctx context.Context, cfg *action.Configuration, o UpgradeConfig) (*action.Upgrade, error) {
 	ws, err := o.Wait.helm()
 	if err != nil {
+		return nil, err
+	}
+	if err := requireTimeout(o.Timeout); err != nil {
 		return nil, err
 	}
 	a := action.NewUpgrade(cfg)
@@ -124,14 +142,18 @@ func (c *Client) upgradeAction(cfg *action.Configuration, o UpgradeConfig) (*act
 	a.ForceReplace = false
 	a.DisableHooks = false
 	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
 	a.TakeOwnership, a.MaxHistory, a.Description = o.TakeOwnership, o.MaxHistory, o.Description
 	a.DisableOpenAPIValidation = true
 	return a, nil
 }
 
-func (c *Client) rollbackAction(cfg *action.Configuration, o RollbackConfig) (*action.Rollback, error) {
+func (c *Client) rollbackAction(ctx context.Context, cfg *action.Configuration, o RollbackConfig) (*action.Rollback, error) {
 	ws, err := o.Wait.helm()
 	if err != nil {
+		return nil, err
+	}
+	if err := requireTimeout(o.Timeout); err != nil {
 		return nil, err
 	}
 	a := action.NewRollback(cfg)
@@ -141,6 +163,7 @@ func (c *Client) rollbackAction(cfg *action.Configuration, o RollbackConfig) (*a
 	a.ForceReplace = false
 	a.DisableHooks = false
 	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
 	a.MaxHistory, a.Description = o.MaxHistory, o.Description
 	return a, nil
 }
@@ -148,9 +171,12 @@ func (c *Client) rollbackAction(cfg *action.Configuration, o RollbackConfig) (*a
 // recoverAction is the rollback a stuck-state recovery runs. It is its own builder, not a call to
 // rollbackAction, so that "stuck-state recovery sets ServerSideApply explicitly" is a property of this
 // path that a test pins (and a mutant removing it fails), not of a path it happens to share.
-func (c *Client) recoverAction(cfg *action.Configuration, target int, o RecoverConfig) (*action.Rollback, error) {
+func (c *Client) recoverAction(ctx context.Context, cfg *action.Configuration, target int, o RecoverConfig) (*action.Rollback, error) {
 	ws, err := o.Wait.helm()
 	if err != nil {
+		return nil, err
+	}
+	if err := requireTimeout(o.Timeout); err != nil {
 		return nil, err
 	}
 	a := action.NewRollback(cfg)
@@ -160,7 +186,31 @@ func (c *Client) recoverAction(cfg *action.Configuration, target int, o RecoverC
 	a.ForceReplace = false
 	a.DisableHooks = false
 	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
 	a.MaxHistory = o.MaxHistory
+	return a, nil
+}
+
+// UninstallConfig configures Client.Uninstall.
+type UninstallConfig struct {
+	Namespace string
+	Wait      WaitStrategy
+	Timeout   time.Duration
+}
+
+func (c *Client) uninstallAction(ctx context.Context, cfg *action.Configuration, o UninstallConfig) (*action.Uninstall, error) {
+	ws, err := o.Wait.helm()
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTimeout(o.Timeout); err != nil {
+		return nil, err
+	}
+	a := action.NewUninstall(cfg)
+	a.DisableHooks = false
+	a.KeepHistory = false
+	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
 	return a, nil
 }
 
@@ -222,7 +272,7 @@ func (c *Client) Install(ctx context.Context, name string, ch chart.Charter, val
 	if err != nil {
 		return nil, err
 	}
-	probe, err := c.installAction(pcfg, name, o)
+	probe, err := c.installAction(ctx, pcfg, name, o)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +288,7 @@ func (c *Client) Install(ctx context.Context, name string, ch chart.Charter, val
 	if err := refuseHooks("the chart", prel.Hooks); err != nil {
 		return nil, err
 	}
-	a, err := c.installAction(cfg, name, o)
+	a, err := c.installAction(ctx, cfg, name, o)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +328,7 @@ func (c *Client) preflightUpgrade(ctx context.Context, name string, ch chart.Cha
 	if err != nil {
 		return nil, err
 	}
-	probe, err := c.upgradeAction(pcfg, o)
+	probe, err := c.upgradeAction(ctx, pcfg, o)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +348,7 @@ func (c *Client) preflightUpgrade(ctx context.Context, name string, ch chart.Cha
 }
 
 func (c *Client) runUpgrade(ctx context.Context, cfg *action.Configuration, name string, ch chart.Charter, vals map[string]any, o UpgradeConfig) (*helm.Release, error) {
-	a, err := c.upgradeAction(cfg, o)
+	a, err := c.upgradeAction(ctx, cfg, o)
 	if err != nil {
 		return nil, err
 	}
@@ -325,11 +375,11 @@ func (c *Client) Rollback(ctx context.Context, name string, o RollbackConfig) er
 	if err := c.refuseTargetHooks(cfg, name, o.Revision, last.Version); err != nil {
 		return err
 	}
-	a, err := c.rollbackAction(cfg, o)
+	a, err := c.rollbackAction(ctx, cfg, o)
 	if err != nil {
 		return err
 	}
-	_ = ctx // action.Rollback has no context variant in Helm 4.3.2
+	// action.Rollback has no context variant in Helm 4.3.2: ctx reaches the wait through WaitOptions.
 	return wrapApplyError(a.Run(name))
 }
 
@@ -366,4 +416,39 @@ func (c *Client) result(r any, err error) (*helm.Release, error) {
 		return nil, errors.Join(err, cerr)
 	}
 	return out, err
+}
+
+// Uninstall removes release name and waits, within o.Timeout, for the children to be gone: under
+// WaitHookOnly through the plumbing waiter's real WaitForDelete (see deleteWaiter), under
+// WaitStatusWatcher through Helm's. A child that still exists when the Timeout ends is a *WaitError
+// with Phase WaitPhaseDelete.
+//
+// This is the minimal uninstall P2.2 needs to prove the delete wait. The ownership-verified verdicts
+// (a child Helm 4 skips because its live labels do not prove ownership) are P2.6: until then a skipped
+// child is Helm's own silent skip. Refused as everywhere: a release whose latest revision is
+// `uninstalling` (ReasonUninstallingUnproven) and one whose revision carries hooks (ReasonHooksUnproven).
+func (c *Client) Uninstall(ctx context.Context, name string, o UninstallConfig) error {
+	cfg, _, err := c.newConfig(o.Namespace)
+	if err != nil {
+		return err
+	}
+	last, err := latest(cfg, name)
+	if err != nil {
+		return err
+	}
+	if last == nil {
+		return fmt.Errorf("helm4: release %s has no revision to uninstall", name)
+	}
+	if err := refuseUninstalling(last); err != nil {
+		return err
+	}
+	if err := refuseHooks(fmt.Sprintf("revision %d", last.Version), last.Hooks); err != nil {
+		return err
+	}
+	a, err := c.uninstallAction(ctx, cfg, o)
+	if err != nil {
+		return err
+	}
+	_, err = a.Run(name)
+	return wrapApplyError(err)
 }
