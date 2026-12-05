@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe29InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe31InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe29InTheTable(t *testing.T) {
+func TestTerminalReadyReasonsAreThe31InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 29 {
-		t.Fatalf("%d terminal reasons, want 29: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), plus BlockedUntilSpecChange as a shared writer reason", len(all))
+	if len(all) != 31 {
+		t.Fatalf("%d terminal reasons, want 31: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -20,8 +20,8 @@ func TestTerminalReadyReasonsAreThe29InTheTable(t *testing.T) {
 			needsFalse++
 		}
 	}
-	if needsFalse != 18 {
-		t.Errorf("%d reasons need Status=False, want 18 (11 hold under any non-True status)", needsFalse)
+	if needsFalse != 20 {
+		t.Errorf("%d reasons need Status=False, want 20 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -84,5 +84,26 @@ func TestReportsReadinessLabel(t *testing.T) {
 	}
 	if conditions.ReportsReadiness(nil) {
 		t.Error("no labels must not declare it")
+	}
+}
+
+// ManagementPolicyInvalid and DeletionPolicyInvalid are written by provider-runtime as Ready=False; they are
+// terminal only at False. The bytes are managementpolicy's.
+func TestPolicyInvalidReasonsAreTerminalOnlyWhenReadyFalse(t *testing.T) {
+	for _, c := range []struct{ got, want string }{
+		{managementpolicy.ReasonInvalid, "ManagementPolicyInvalid"},
+		{managementpolicy.ReasonDeletionPolicyInvalid, "DeletionPolicyInvalid"},
+	} {
+		if c.got != c.want {
+			t.Fatalf("reason bytes changed: %q, want %q", c.got, c.want)
+		}
+		if !conditions.IsTerminalReadyReason("False", c.got) {
+			t.Errorf("False/%s must be terminal", c.got)
+		}
+		for _, status := range []string{"True", "Unknown"} {
+			if conditions.IsTerminalReadyReason(status, c.got) {
+				t.Errorf("%s/%s must not be terminal", status, c.got)
+			}
+		}
 	}
 }
