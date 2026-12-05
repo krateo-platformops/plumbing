@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe29TheCDCMaps pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe30InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe29TheCDCMaps(t *testing.T) {
+func TestTerminalReadyReasonsAreThe30InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 29 {
-		t.Fatalf("%d terminal reasons, want the 29 krateoEval maps to childFailed at core-provider c1e32e00", len(all))
+	if len(all) != 30 {
+		t.Fatalf("%d terminal reasons, want 30: the 29 krateoEval maps to childFailed at core-provider c1e32e00, plus BlockedUntilSpecChange as a shared writer reason", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -20,8 +20,8 @@ func TestTerminalReadyReasonsAreThe29TheCDCMaps(t *testing.T) {
 			needsFalse++
 		}
 	}
-	if needsFalse != 17 {
-		t.Errorf("%d reasons need Status=False, want 17 (12 hold under any non-True status)", needsFalse)
+	if needsFalse != 18 {
+		t.Errorf("%d reasons need Status=False, want 18 (12 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -41,6 +41,18 @@ func TestIsTerminalReadyReason(t *testing.T) {
 		if conditions.IsTerminalReadyReason("False", reason) {
 			t.Errorf("False/%q must not be terminal", reason)
 		}
+	}
+}
+
+func TestBlockedUntilSpecChangeIsTerminalOnlyWhenReadyFalse(t *testing.T) {
+	if conditions.ReasonBlockedUntilSpecChange != "BlockedUntilSpecChange" {
+		t.Fatalf("reason bytes changed: %q", conditions.ReasonBlockedUntilSpecChange)
+	}
+	if !conditions.IsTerminalReadyReason("False", conditions.ReasonBlockedUntilSpecChange) {
+		t.Error("False/BlockedUntilSpecChange must be terminal")
+	}
+	if conditions.IsTerminalReadyReason("Unknown", conditions.ReasonBlockedUntilSpecChange) {
+		t.Error("Unknown/BlockedUntilSpecChange must not be terminal")
 	}
 }
 
