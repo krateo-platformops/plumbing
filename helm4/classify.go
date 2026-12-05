@@ -64,8 +64,8 @@ func fieldsOf(err error) []string {
 	return fields
 }
 
-// wrapApplyError turns a field-validation failure into a *FieldValidationError and leaves every other
-// error as it is.
+// wrapApplyError turns a field-validation failure into a *FieldValidationError, a wait that did not
+// end well into a *WaitError, and leaves every other error as it is.
 func wrapApplyError(err error) error {
 	if err == nil {
 		return nil
@@ -76,6 +76,13 @@ func wrapApplyError(err error) error {
 	}
 	if f := fieldsOf(err); f != nil {
 		return &FieldValidationError{Fields: f, Err: err}
+	}
+	var we *WaitError
+	if errors.As(err, &we) {
+		return err
+	}
+	if we := waitErrorOf(err); we != nil {
+		return we
 	}
 	return err
 }

@@ -9,6 +9,23 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — helm4 P2.2: every action waits explicitly, with the status watcher and a Krateo CR reader
+  (core-provider#734, D4)**: `Install` and `Upgrade` take `WaitStatusWatcher` (they return once every child is
+  ready, or fail within `Timeout`); `Rollback`, `Recover` and the new `Uninstall` take `WaitHookOnly`. `Timeout` is
+  now mandatory on every config (`ErrTimeoutRequired`; Helm turns 0 into an unchosen 30 s, `DefaultOperationTimeout`
+  is the cdc's 15m). The actions pass `WaitOptions`: the operation's context (cancelling it stops the wait) and
+  `WithKStatusReaders` with a reader that judges a `*.krateo.io` CR (plus `WithKrateoGroups`) by its Ready
+  condition, copying the cdc's `krateoEval`: True and `TerminalByDesign` are ready, the 29 terminal reasons are
+  Failed (Helm stops waiting and reports it), any other Ready is in progress, no Ready falls to kstatus. Helm 4's
+  `hookOnly` waiter returns nil from `WaitForDelete` (kube/statuswait.go), so an uninstall under it, and a
+  `before-hook-creation` delete, did not wait; the enforcing kube client now hands out a waiter whose
+  `WaitForDelete` is the status watcher's. A wait that ends badly is a typed `*WaitError` (`ErrWaitTimedOut`,
+  phase ready or delete). New source guard `TestEveryActionSetsAWaitStrategy` (five builders, each assigns
+  `WaitStrategy`, `WaitOptions`, `Timeout`), shown failing on the P2.1 tree first. Measured in envtest: a release
+  is `pending-install` for as long as its child takes to become ready (6s child: 6.04s) and for the `Timeout`
+  when it never does (5s: 5.01s, then `failed`), which is what the cdc's `pendingOperationGrace` has to cover.
+  `Uninstall` is the minimum needed to prove the delete wait; its ownership verdicts are P2.6.
+
 - **2026-12-05 — new nested module `github.com/krateo-platformops/plumbing/helm4`, P2.1 of the Helm 4
   epic (core-provider#734)**: the Helm 4 layer is its own module in `helm4/` (helm.sh/helm/v4 v4.3.2,
   k8s.io/* 0.37.2, controller-runtime 0.25.2), tagged `helm4/v0.x.y`, because the root's other consumers

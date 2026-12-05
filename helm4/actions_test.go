@@ -1,6 +1,7 @@
 package helm4
 
 import (
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -25,19 +26,19 @@ func TestEveryMutatingPathSetsServerSideApplyExplicitly(t *testing.T) {
 		c := testClient(force)
 		cfg := action.NewConfiguration()
 
-		in, err := c.installAction(cfg, "r", InstallConfig{Namespace: "ns", Wait: WaitHookOnly})
+		in, err := c.installAction(context.Background(), cfg, "r", InstallConfig{Namespace: "ns", Timeout: DefaultOperationTimeout, Wait: WaitHookOnly})
 		if err != nil {
 			t.Fatal(err)
 		}
-		up, err := c.upgradeAction(cfg, UpgradeConfig{Namespace: "ns", Wait: WaitHookOnly})
+		up, err := c.upgradeAction(context.Background(), cfg, UpgradeConfig{Namespace: "ns", Timeout: DefaultOperationTimeout, Wait: WaitHookOnly})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rb, err := c.rollbackAction(cfg, RollbackConfig{Namespace: "ns", Wait: WaitHookOnly, Revision: 2})
+		rb, err := c.rollbackAction(context.Background(), cfg, RollbackConfig{Namespace: "ns", Timeout: DefaultOperationTimeout, Wait: WaitHookOnly, Revision: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rc, err := c.recoverAction(cfg, 2, RecoverConfig{Namespace: "ns", Wait: WaitHookOnly})
+		rc, err := c.recoverAction(context.Background(), cfg, 2, RecoverConfig{Namespace: "ns", Timeout: DefaultOperationTimeout, Wait: WaitHookOnly})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,22 +79,22 @@ func TestHelm4DefaultsAreNotWhatWeRelyOn(t *testing.T) {
 func TestWaitStrategyIsMandatory(t *testing.T) {
 	c := testClient(false)
 	cfg := action.NewConfiguration()
-	if _, err := c.installAction(cfg, "r", InstallConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
+	if _, err := c.installAction(context.Background(), cfg, "r", InstallConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
 		t.Errorf("install without Wait: %v", err)
 	}
-	if _, err := c.upgradeAction(cfg, UpgradeConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
+	if _, err := c.upgradeAction(context.Background(), cfg, UpgradeConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
 		t.Errorf("upgrade without Wait: %v", err)
 	}
-	if _, err := c.rollbackAction(cfg, RollbackConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
+	if _, err := c.rollbackAction(context.Background(), cfg, RollbackConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
 		t.Errorf("rollback without Wait: %v", err)
 	}
-	if _, err := c.recoverAction(cfg, 1, RecoverConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
+	if _, err := c.recoverAction(context.Background(), cfg, 1, RecoverConfig{Namespace: "ns"}); !errors.Is(err, ErrWaitStrategyRequired) {
 		t.Errorf("recover without Wait: %v", err)
 	}
-	if _, err := c.upgradeAction(cfg, UpgradeConfig{Namespace: "ns", Wait: "bogus"}); !errors.Is(err, ErrWaitStrategyRequired) {
+	if _, err := c.upgradeAction(context.Background(), cfg, UpgradeConfig{Namespace: "ns", Wait: "bogus"}); !errors.Is(err, ErrWaitStrategyRequired) {
 		t.Errorf("an unknown strategy must be refused: %v", err)
 	}
-	a, err := c.upgradeAction(cfg, UpgradeConfig{Namespace: "ns", Wait: WaitStatusWatcher})
+	a, err := c.upgradeAction(context.Background(), cfg, UpgradeConfig{Namespace: "ns", Timeout: DefaultOperationTimeout, Wait: WaitStatusWatcher})
 	if err != nil || a.WaitStrategy != kube.StatusWatcherStrategy {
 		t.Errorf("WaitStatusWatcher: %v %v", a, err)
 	}

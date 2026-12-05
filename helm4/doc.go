@@ -20,4 +20,10 @@
 //   - the takeover from client-side managers goes through ConvertManagedFields before its first
 //     server-side apply (Client.Takeover);
 //   - what is not proven refuses with an exported Reason (RefusedError) instead of succeeding.
+//
+// P2.2 is the wait. Every action sets WaitStrategy, WaitOptions and an explicit Timeout (Helm's
+// defaults are never relied on, and a source guard checks it); install and upgrade wait with the
+// status watcher until every child is ready (decision D4) and a Krateo CR is judged by its Ready
+// condition; rollback, recovery and uninstall use hookOnly, whose WaitForDelete this package makes
+// real. See WaitStrategy, DefaultOperationTimeout, WithKrateoGroups and WaitError.
 package helm4

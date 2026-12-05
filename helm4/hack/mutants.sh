@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutation check for the P2.1 requirements: each mutant edits one source file, the named test run must
+# Mutation check for the P2.1 and P2.2 requirements: each mutant edits one source file, the named test run must
 # FAIL, and the file is restored and verified with cmp -s against a copy (never git stash).
 #   KUBEBUILDER_ASSETS=<envtest assets> helm4/hack/mutants.sh
 #
@@ -72,4 +72,30 @@ run wait-strategy-defaulted actions.go '	return "", fmt.Errorf("%w (got %q)", Er
 run field-manager-optional options.go '	if c.fieldManager == "" {
 		return ErrFieldManagerRequired
 	}' '' 'TestFieldManagerIsRequired' ""
+# P2.2: wait wiring.
+run wait-strategy-dropped-on-upgrade actions.go '	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
+	a.TakeOwnership, a.MaxHistory, a.Description = o.TakeOwnership, o.MaxHistory, o.Description' '	a.Timeout = o.Timeout
+	_ = ws
+	a.WaitOptions = c.waitOptions(ctx)
+	a.TakeOwnership, a.MaxHistory, a.Description = o.TakeOwnership, o.MaxHistory, o.Description' 'TestEveryActionSetsAWaitStrategy|TestEveryActionCarriesTheKrateoReaderAndAContext' ""
+run wait-options-dropped-on-uninstall actions.go '	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	a.WaitOptions = c.waitOptions(ctx)
+	return a, nil
+}
+
+// latest returns' '	a.WaitStrategy, a.Timeout = ws, o.Timeout
+	return a, nil
+}
+
+// latest returns' 'TestEveryActionSetsAWaitStrategy|TestEveryActionCarriesTheKrateoReaderAndAContext' ""
+run krateo-reader-not-wired wait.go '		kube.WithKStatusReaders(c.krateoReader()),
+' '' 'TestEveryActionCarriesTheKrateoReaderAndAContext|TestEnvtestKrateoReaderJudgesACustomResourceByItsReadyCondition' envtest
+run krateo-reader-treats-false-as-ready wait.go '			return &status.Result{Status: status.FailedStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil' '			return &status.Result{Status: status.CurrentStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil' 'TestKrateoStatusTerminalFalseIsFailed|TestEnvtestKrateoReaderJudgesACustomResourceByItsReadyCondition' envtest
+run waitfordelete-returns-at-once wait.go 'func (w *deleteWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {' 'func (w *deleteWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
+	return nil' 'TestHookOnlyWaiterGetsARealWaitForDelete|TestEnvtestUninstallWaitsUntilTheChildrenAreGone' envtest
+run hookonly-waiter-not-wrapped kube.go '	if err != nil || ws != kube.HookOnlyStrategy {' '	if true {' 'TestEnvtestUninstallWaitsUntilTheChildrenAreGone' envtest
+run timeout-defaulted wait.go '	if d <= 0 {
+		return ErrTimeoutRequired
+	}' '' 'TestTimeoutIsMandatory' ""
 echo "mutant script exit: $bad"; exit $bad

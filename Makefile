@@ -53,7 +53,7 @@ helm4-check: ## Build, vet and test the nested module helm4/ (unit tests, race d
 # none to skip, so the step cannot report `ok` for a run in which they did not execute. Change it with
 # the tests. (The previous recipe wrote `KUBEBUILDER_ASSETS=... go vet && go test`: the variable
 # prefix applied to go vet ONLY, so go test ran without it and every test skipped.)
-HELM4_ENVTEST_COUNT ?= 10
+HELM4_ENVTEST_COUNT ?= 15
 
 .PHONY: helm4-envtest
 helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fail-closed.
