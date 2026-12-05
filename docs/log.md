@@ -9,6 +9,13 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — `conditions.TerminalReadyReasons` / `IsTerminalReadyReason`: one table of the Ready reasons
+  that mean a Krateo child will not progress (core-provider#734, P2.2 review)**: the 29 reasons the
+  composition-dynamic-controller's child rollup (`krateoEval`, core-provider main c1e32e00) maps to failed, each
+  with whether it needs Ready=False (17) or holds under any non-True status (12). `ReasonTerminalByDesign` is
+  not in it (the opposite verdict). The cdc rollup and the Helm 4 wait in `plumbing/helm4` are to read this one
+  table instead of two copies; the cdc moves onto it in core-provider P2.3, helm4 once a root release carries it.
+
 - **2026-12-05 — `helm/getter`: `GetOptions.Digest` pins an OCI chart to a verified manifest digest, and
   `GetResolved` reports the digest (core-provider `spec.chart.digest`)**: a caller could request a digest only
   by concatenating `@sha256:...` into the URI, and nothing reported which manifest a tag resolved to. What
