@@ -7,8 +7,9 @@ import (
 	"github.com/krateo-platformops/plumbing/conditions"
 )
 
-func TestDeliberateReadyReasonsAreExactlyTwo(t *testing.T) {
+func TestDeliberateReadyReasonsAreExactlyThree(t *testing.T) {
 	want := []conditions.DeliberateReadyReason{
+		{Reason: "ReconcilePaused", Status: "Unknown"},
 		{Reason: "TerminalByDesign", Status: "False"},
 		{Reason: "ZeroEvidence", Status: "Unknown"},
 	}
@@ -24,6 +25,9 @@ func TestIsDeliberateReadyReason(t *testing.T) {
 	}{
 		{"False", "TerminalByDesign", true},
 		{"Unknown", "ZeroEvidence", true},
+		{"Unknown", "ReconcilePaused", true},
+		{"False", "ReconcilePaused", false},
+		{"True", "ReconcilePaused", false},
 		{"True", "TerminalByDesign", false},
 		{"True", "ZeroEvidence", false},
 		{"True", "Available", false},
@@ -44,14 +48,21 @@ func TestReasonZeroEvidenceBytes(t *testing.T) {
 	}
 }
 
+func TestReasonReconcilePausedBytes(t *testing.T) {
+	if conditions.ReasonReconcilePaused != "ReconcilePaused" {
+		t.Fatalf("reason bytes changed: %q", conditions.ReasonReconcilePaused)
+	}
+}
+
 func TestDeliberateReadyReasonsReturnsACopy(t *testing.T) {
 	got := conditions.DeliberateReadyReasons()
 	got[0].Reason, got[0].Status = "Mutated", "True"
 	got[1] = conditions.DeliberateReadyReason{}
-	if !conditions.IsDeliberateReadyReason("False", "TerminalByDesign") || !conditions.IsDeliberateReadyReason("Unknown", "ZeroEvidence") {
+	got[2] = conditions.DeliberateReadyReason{}
+	if !conditions.IsDeliberateReadyReason("False", "TerminalByDesign") || !conditions.IsDeliberateReadyReason("Unknown", "ZeroEvidence") || !conditions.IsDeliberateReadyReason("Unknown", "ReconcilePaused") {
 		t.Fatal("mutating the returned slice changed the table")
 	}
-	if again := conditions.DeliberateReadyReasons(); again[0].Reason != "TerminalByDesign" || again[1].Reason != "ZeroEvidence" {
+	if again := conditions.DeliberateReadyReasons(); again[0].Reason != "ReconcilePaused" || again[1].Reason != "TerminalByDesign" || again[2].Reason != "ZeroEvidence" {
 		t.Fatalf("table changed: %v", again)
 	}
 }

@@ -25,6 +25,7 @@ type DeliberateReadyReason struct {
 var deliberateReadyReasons = []DeliberateReadyReason{
 	{ReasonTerminalByDesign, "False"},
 	{ReasonZeroEvidence, "Unknown"},
+	{ReasonReconcilePaused, "Unknown"},
 }
 
 // DeliberateReadyReasons returns a copy of the table, sorted by reason.

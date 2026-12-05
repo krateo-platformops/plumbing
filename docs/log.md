@@ -9,6 +9,12 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — conditions: `Unknown/ReconcilePaused` is a deliberate Ready reason (core-provider#836)**:
+  new `ReasonReconcilePaused` and a third row `{ReconcilePaused, Unknown}` in the deliberate table. A paused
+  composition with a spec change pending is written by composition-dynamic-controller as Ready=Unknown/ReconcilePaused
+  together with `status.observedGeneration` in the same write; it rests deliberately instead of timing out a Helm
+  wait. `True/ReconcilePaused` (paused, nothing pending) stays excluded, as for every True. helm4 picks it up
+  through `IsDeliberateReadyReason` with no code change.
 - **2026-12-05 — helm4: deliberate Ready reasons are Current (`ZeroEvidence`), via conditions v1.126.0**:
   `helm4/wait.go` replaces the `TerminalByDesign` special case with `conditions.IsDeliberateReadyReason`, so
   `Ready=Unknown/ZeroEvidence` (written by the cdc when none of a composition's children can be assessed, already
