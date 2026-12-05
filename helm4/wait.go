@@ -111,11 +111,16 @@ var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version:
 // then, as the cdc's krateoEval:
 //
 //	Ready=True (any reason)                             Current (ready)
-//	Ready=False TerminalByDesign                        Current: the child declares resting not-Ready as its end state
+//	a deliberate reason (conditions.IsDeliberateReadyReason:
+//	  TerminalByDesign/False, ZeroEvidence/Unknown)     Current: the child declares resting not-Ready as its end state
 //	Ready=<not True> with a terminal reason             Failed: Helm's wait stops waiting for it and reports it
 //	                                                    (conditions.IsTerminalReadyReason, the one shared table)
 //	Ready present, any other reason or status           InProgress (kstatus' own verdict for Ready=False/Unknown)
 //	no Ready condition (and check 2 not applicable)     kstatus default (Current unless a generic rule says otherwise)
+//
+// ZeroEvidence is what composition-dynamic-controller writes when none of a composition's children can be
+// assessed, and installer's readiness gate already accepts it as ready, so a Helm wait must not sit out its
+// timeout on it.
 //
 // Paused Deployments never reach this reader: Helm 4 skips them (pkg/kube/statuswait.go:187), so no rule for
 // them belongs here.
@@ -299,8 +304,8 @@ func krateoStatus(u *unstructured.Unstructured, reportsReadiness func() (bool, e
 		switch {
 		case st == "True":
 			return &status.Result{Status: status.CurrentStatus, Message: "Ready=True"}, nil
-		case st == "False" && reason == conditions.ReasonTerminalByDesign:
-			return &status.Result{Status: status.CurrentStatus, Message: "Ready=False/TerminalByDesign: resting by declaration"}, nil
+		case conditions.IsDeliberateReadyReason(st, reason):
+			return &status.Result{Status: status.CurrentStatus, Message: fmt.Sprintf("Ready=%s/%s: deliberate resting state (conditions.DeliberateReadyReasons)", st, reason)}, nil
 		}
 		if conditions.IsTerminalReadyReason(st, reason) {
 			return &status.Result{Status: status.FailedStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil

@@ -142,6 +142,37 @@ func TestKrateoStatusTerminalByDesignIsCurrent(t *testing.T) {
 	}
 }
 
+// TestKrateoStatusDeliberateReasons: the deliberate table (conditions.DeliberateReadyReasons) is Current only at
+// its own status; the same reason at another status is not deliberate. CreateOutcomeUnknown left the terminal
+// table in conditions v1.126.0 (it was Failed before; it is bounded upstream), so it is InProgress now.
+func TestKrateoStatusDeliberateReasons(t *testing.T) {
+	cases := []struct {
+		st, reason string
+		want       status.Status
+	}{
+		{"Unknown", conditions.ReasonZeroEvidence, status.CurrentStatus},
+		{"False", conditions.ReasonZeroEvidence, status.InProgressStatus},
+		{"False", conditions.ReasonTerminalByDesign, status.CurrentStatus},
+		{"Unknown", conditions.ReasonTerminalByDesign, status.InProgressStatus},
+		{"False", "CreateOutcomeUnknown", status.InProgressStatus},
+		{"False", "CreateFailed", status.FailedStatus},
+		{"False", conditions.ReasonBlockedUntilSpecChange, status.FailedStatus},
+	}
+	for _, c := range cases {
+		if got := verdict(t, krateoCR(ready(c.st, c.reason))); got != c.want {
+			t.Errorf("Ready=%s/%s: %s, want %s", c.st, c.reason, got, c.want)
+		}
+	}
+	if len(conditions.DeliberateReadyReasons()) == 0 {
+		t.Fatal("the deliberate table is empty")
+	}
+	for _, r := range conditions.DeliberateReadyReasons() {
+		if got := verdict(t, krateoCR(ready(r.Status, r.Reason))); got != status.CurrentStatus {
+			t.Errorf("table row %s/%s: %s, want Current", r.Status, r.Reason, got)
+		}
+	}
+}
+
 // TestKrateoStatusInProgress: Ready present and not terminal is in progress, never ready and never failed.
 func TestKrateoStatusInProgress(t *testing.T) {
 	for _, c := range [][2]string{{"False", "Creating"}, {"False", ""}, {"False", "SomeFutureReason"}, {"Unknown", "Creating"}} {
