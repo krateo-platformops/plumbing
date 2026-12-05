@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe30InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe29InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe30InTheTable(t *testing.T) {
+func TestTerminalReadyReasonsAreThe29InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 30 {
-		t.Fatalf("%d terminal reasons, want 30: the 29 krateoEval maps to childFailed at core-provider c1e32e00, plus BlockedUntilSpecChange as a shared writer reason", len(all))
+	if len(all) != 29 {
+		t.Fatalf("%d terminal reasons, want 29: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), plus BlockedUntilSpecChange as a shared writer reason", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -21,7 +21,7 @@ func TestTerminalReadyReasonsAreThe30InTheTable(t *testing.T) {
 		}
 	}
 	if needsFalse != 18 {
-		t.Errorf("%d reasons need Status=False, want 18 (12 hold under any non-True status)", needsFalse)
+		t.Errorf("%d reasons need Status=False, want 18 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -36,6 +36,9 @@ func TestIsTerminalReadyReason(t *testing.T) {
 		if got := conditions.IsTerminalReadyReason("Unknown", r.Reason); got == r.NeedsFalse {
 			t.Errorf("Unknown/%s = %v, want %v", r.Reason, got, !r.NeedsFalse)
 		}
+	}
+	if conditions.IsTerminalReadyReason("False", "CreateOutcomeUnknown") {
+		t.Error("False/CreateOutcomeUnknown must not be terminal: it is converging")
 	}
 	for _, reason := range []string{conditions.ReasonTerminalByDesign, "Creating", "Available", "", "createfailed"} {
 		if conditions.IsTerminalReadyReason("False", reason) {
