@@ -2,11 +2,33 @@
 # Mutation check for the P2.1 requirements: each mutant edits one source file, the named test run must
 # FAIL, and the file is restored and verified with cmp -s against a copy (never git stash).
 #   KUBEBUILDER_ASSETS=<envtest assets> helm4/hack/mutants.sh
+#
+# Two guards keep "killed" from meaning "anything went wrong":
+#   - KUBEBUILDER_ASSETS must be a directory up front, because without it every envtest-only mutant's
+#     tests fail for the wrong reason and would all count as killed;
+#   - each mutant's test regex is first run UNMUTATED (the control). It must pass, with no skip and at
+#     least one test run, or the script aborts: a failing mutated run proves nothing when the
+#     unmutated one fails too. A kill also needs at least one `--- FAIL` line.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+if [ -z "${KUBEBUILDER_ASSETS:-}" ] || [ ! -d "$KUBEBUILDER_ASSETS" ]; then
+  echo "refusing to run: KUBEBUILDER_ASSETS='${KUBEBUILDER_ASSETS:-}' is not a directory (the envtest mutants need an apiserver)" >&2
+  exit 2
+fi
 tmp="$(mktemp -d)"; bad=0
+control() { # name testregex tags: the unmutated run must pass and must have run something
+  if ! go test ${3:+-tags $3} -run "$2" -count=1 -v . >"$tmp/control" 2>&1; then
+    echo "ABORT: the control for mutant $1 FAILS on the unmutated code, so a failing mutated run would prove nothing:" >&2
+    grep -E -- '--- FAIL|FAIL|panic' "$tmp/control" | head -5 >&2
+    exit 3
+  fi
+  if grep -q -- '--- SKIP' "$tmp/control" || ! grep -q -- '--- PASS' "$tmp/control"; then
+    echo "ABORT: the control for mutant $1 skipped or ran no test" >&2; exit 3
+  fi
+}
 run() { # name file old new testregex tags
   local name="$1" f="$2" old="$3" new="$4" re="$5" tags="$6"
+  control "$name" "$re" "$tags"
   cp "$f" "$tmp/orig"
   OLD="$old" NEW="$new" F="$f" python3 - <<'PY' || { echo "MUTANT $name: pattern not found (non-applying mutant)"; cp "$tmp/orig" "$f"; bad=1; return; }
 import os,sys
@@ -17,6 +39,7 @@ PY
   if ! go build ./... 2>/dev/null; then echo "MUTANT $name: does not compile"; bad=1
   else
     if go test ${tags:+-tags $tags} -run "$re" -count=1 . >"$tmp/out" 2>&1; then echo "MUTANT $name: SURVIVED (tests passed)"; bad=1
+    elif ! grep -q -- '--- FAIL' "$tmp/out"; then echo "MUTANT $name: tests failed WITHOUT a failing test (build/timeout?), not a kill"; bad=1
     else echo "MUTANT $name: killed ($(grep -c -- '--- FAIL' "$tmp/out") failing tests)"; fi
   fi
   cp "$tmp/orig" "$f"; cmp -s "$tmp/orig" "$f" && echo "  restored $f (cmp -s ok)" || { echo "  RESTORE FAILED $f"; bad=1; }
