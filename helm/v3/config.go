@@ -20,6 +20,11 @@ func (c *client) buildGetterOpts(cfg *helmconfig.ActionConfig) []getter.Option {
 	if cfg.Verify {
 		opts = append(opts, getter.WithVerify(cfg.Keyring))
 	}
+	// The getter refuses a malformed digest, a conflicting one and a non-OCI chartRef itself, so a
+	// pin is never silently dropped here.
+	if cfg.Digest != "" {
+		opts = append(opts, getter.WithDigest(cfg.Digest))
+	}
 	return opts
 }
 

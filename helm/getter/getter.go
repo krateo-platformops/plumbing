@@ -21,7 +21,27 @@ type Getter interface {
 	Get(ctx context.Context, opts GetOptions) (io.Reader, string, error)
 }
 
+// Get fetches a chart. It returns the chart reader and the resolved URI; GetResolved also returns
+// the manifest digest.
 func Get(ctx context.Context, uri string, opts ...Option) (io.Reader, string, error) {
+	res, err := GetResolved(ctx, uri, opts...)
+	if err != nil {
+		return nil, "", err
+	}
+	return res.Reader, res.ResolvedURI, nil
+}
+
+// resolvedGetter is implemented by a getter that knows the content digest of what it fetched.
+type resolvedGetter interface {
+	getResolved(ctx context.Context, opts GetOptions) (io.Reader, string, string, error)
+}
+
+// manifestDigestKey is the cache key of the manifest digest stored beside a cached chart.
+func manifestDigestKey(key string) string { return key + "\x00manifest-digest" }
+
+// GetResolved is Get that also reports the OCI manifest digest the chart came from (Result). It
+// takes the same options; with WithDigest the chart is pinned to that digest and verified.
+func GetResolved(ctx context.Context, uri string, opts ...Option) (*Result, error) {
 	o := GetOptions{
 		URI:     uri,
 		Timeout: 60 * time.Second,
@@ -30,61 +50,109 @@ func Get(ctx context.Context, uri string, opts ...Option) (io.Reader, string, er
 		opt(&o)
 	}
 
-	key := cacheKey(o.URI, o.Repo)
+	// A digest that cannot be honoured is refused before the cache is consulted, so it can neither
+	// be answered from an unpinned entry nor silently ignored.
+	if err := checkDigestOption(o); err != nil {
+		return nil, err
+	}
+
+	key := cacheKeyDigest(o.URI, o.Repo, o.Digest)
+	// A digest request does not depend on Version, so its cache entry does not either.
+	cacheVersion := o.Version
+	if o.Digest != "" {
+		cacheVersion = ""
+	}
 
 	// Verify is decided before the cache: a cached chart is returned only after its provenance
 	// verifies (getVerified), never straight from the plain cache read below.
 	if o.Verify {
 		if o.URI == "" {
-			return nil, "", errors.New("URI is required")
+			return nil, errors.New("URI is required")
 		}
 		g, err := getterFor(o.URI)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
-		return getVerified(ctx, g, o, key)
+		r, resolved, md, err := getVerified(ctx, g, o, key, cacheVersion)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{Reader: r, ResolvedURI: resolved, ManifestDigest: md}, nil
 	}
 
 	// Check cache first
 	if o.Cache != nil {
-		if data, ok := o.Cache.Get(key, o.Version); ok {
-			return data, o.Version, nil
+		if data, ok := o.Cache.Get(key, cacheVersion); ok {
+			return &Result{Reader: data, ResolvedURI: o.Version, ManifestDigest: cachedManifestDigest(o, key, cacheVersion)}, nil
 		}
 	}
 
 	if o.URI == "" {
-		return nil, "", errors.New("URI is required")
+		return nil, errors.New("URI is required")
 	}
 	g, err := getterFor(o.URI)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
-	b, resolvedURI, err := g.Get(ctx, o)
+	var (
+		b           io.Reader
+		resolvedURI string
+		mdigest     string
+	)
+	if rg, ok := g.(resolvedGetter); ok {
+		b, resolvedURI, mdigest, err = rg.getResolved(ctx, o)
+	} else {
+		b, resolvedURI, err = g.Get(ctx, o)
+	}
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to get %s: %w", o.URI, err)
+		return nil, fmt.Errorf("failed to get %s: %w", o.URI, err)
 	}
 
 	if o.Cache != nil {
-		if err := o.Cache.Set(key, o.Version, b); err != nil {
-			return nil, "", fmt.Errorf("failed to cache %s: %w", o.URI, err)
+		if err := o.Cache.Set(key, cacheVersion, b); err != nil {
+			return nil, fmt.Errorf("failed to cache %s: %w", o.URI, err)
 		}
 		// Source reader may own network resources (OCI streams from repo.Fetch).
 		// Close it: cache.Set has already drained the bytes onto disk.
 		if c, ok := b.(io.Closer); ok {
 			_ = c.Close()
 		}
+		if mdigest != "" {
+			if err := o.Cache.Set(manifestDigestKey(key), cacheVersion, strings.NewReader(mdigest)); err != nil {
+				return nil, fmt.Errorf("failed to cache %s: %w", o.URI, err)
+			}
+		}
 		// Re-open the entry from the cache so the caller receives a fresh,
 		// readable stream regardless of whether b was seekable. This avoids the
 		// silent empty-stream bug when b is a non-seekable OCI reader.
-		cached, ok := o.Cache.Get(key, o.Version)
+		cached, ok := o.Cache.Get(key, cacheVersion)
 		if !ok {
-			return nil, "", fmt.Errorf("cache evicted right after Set for %s", o.URI)
+			return nil, fmt.Errorf("cache evicted right after Set for %s", o.URI)
 		}
-		return cached, resolvedURI, nil
+		return &Result{Reader: cached, ResolvedURI: resolvedURI, ManifestDigest: mdigest}, nil
 	}
 
-	return b, resolvedURI, nil
+	return &Result{Reader: b, ResolvedURI: resolvedURI, ManifestDigest: mdigest}, nil
+}
+
+// cachedManifestDigest is the manifest digest of a cache hit. A digest request's entry exists only
+// because that digest verified, so it is the requested digest; a tag request reads the digest stored
+// beside the entry ("" when the entry predates it).
+func cachedManifestDigest(o GetOptions, key, cacheVersion string) string {
+	if o.Digest != "" {
+		return o.Digest
+	}
+	rc, ok := o.Cache.Get(manifestDigestKey(key), cacheVersion)
+	if !ok {
+		return ""
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, 128))
+	if err != nil || validateDigest(string(b)) != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // getterFor picks the getter for a chart URI by its scheme and shape.

@@ -20,6 +20,8 @@ type signedChart struct {
 	prov        []byte
 	fileName    string // the file name the provenance signs the chart under
 	resolvedURI string
+	// manifestDigest is the OCI manifest digest the pair came from ("" for a non-OCI source).
+	manifestDigest string
 }
 
 // provenanceGetter is implemented by every getter that can serve Verify: it returns the chart and
@@ -74,30 +76,30 @@ func ociChartFileName(chart []byte) (string, error) {
 // cache entry written without Verify nor one altered on disk is returned unverified; a cached chart
 // without a cached provenance is fetched again with it, never paired with a provenance fetched
 // later.
-func getVerified(ctx context.Context, g Getter, o GetOptions, key string) (io.Reader, string, error) {
+func getVerified(ctx context.Context, g Getter, o GetOptions, key, cacheVersion string) (io.Reader, string, string, error) {
 	if o.Keyring == "" {
-		return nil, "", ErrNoKeyring
+		return nil, "", "", ErrNoKeyring
 	}
 	provKey := key + "\x00prov"
 	nameKey := key + "\x00provname"
 	if o.Cache != nil {
-		if sc, ok := cachedSigned(o.Cache, key, provKey, nameKey, o.Version); ok {
+		if sc, ok := cachedSigned(o.Cache, key, provKey, nameKey, cacheVersion); ok {
 			if err := verifyProvenance(sc.chart, sc.prov, sc.fileName, o.Keyring); err != nil {
-				return nil, "", err
+				return nil, "", "", err
 			}
-			return bytes.NewReader(sc.chart), o.Version, nil
+			return bytes.NewReader(sc.chart), o.Version, o.Digest, nil
 		}
 	}
 	pg, ok := g.(provenanceGetter)
 	if !ok {
-		return nil, "", fmt.Errorf("%w: %T cannot fetch provenance", ErrProvenance, g)
+		return nil, "", "", fmt.Errorf("%w: %T cannot fetch provenance", ErrProvenance, g)
 	}
 	sc, err := pg.getSigned(ctx, o)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to get %s: %w", o.URI, err)
+		return nil, "", "", fmt.Errorf("failed to get %s: %w", o.URI, err)
 	}
 	if err := verifyProvenance(sc.chart, sc.prov, sc.fileName, o.Keyring); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if o.Cache != nil {
 		// Cached only once verified. The three entries are written together; a reader that finds
@@ -106,12 +108,12 @@ func getVerified(ctx context.Context, g Getter, o GetOptions, key string) (io.Re
 			k string
 			b []byte
 		}{{key, sc.chart}, {provKey, sc.prov}, {nameKey, []byte(sc.fileName)}} {
-			if err := o.Cache.Set(e.k, o.Version, bytes.NewReader(e.b)); err != nil {
-				return nil, "", fmt.Errorf("failed to cache %s: %w", o.URI, err)
+			if err := o.Cache.Set(e.k, cacheVersion, bytes.NewReader(e.b)); err != nil {
+				return nil, "", "", fmt.Errorf("failed to cache %s: %w", o.URI, err)
 			}
 		}
 	}
-	return bytes.NewReader(sc.chart), sc.resolvedURI, nil
+	return bytes.NewReader(sc.chart), sc.resolvedURI, sc.manifestDigest, nil
 }
 
 type cacheReader interface {

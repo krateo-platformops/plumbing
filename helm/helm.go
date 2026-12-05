@@ -712,7 +712,13 @@ type ActionConfig struct {
 	// Verify without a Keyring is an error, never a silent skip.
 	Verify bool
 	// Keyring is the path to the keyring (public keys) Verify checks against, as helm's --keyring.
-	Keyring               string
+	Keyring string
+	// Digest pins an OCI chart to a manifest digest (sha256:<64 hex>): the chart is fetched by that
+	// digest, never by ChartVersion's tag, and refused if the manifest or the chart layer does not hash
+	// to it (getter.ErrDigestMismatch). A malformed digest, a chartRef that pins another digest, and a
+	// non-OCI chartRef are refused too (getter.ErrInvalidDigest, ErrDigestConflict,
+	// ErrDigestUnsupported). Empty means no pin: behaviour is unchanged.
+	Digest                string
 	NoHooks               bool
 	DependencyUpdate      bool
 	Devel                 bool

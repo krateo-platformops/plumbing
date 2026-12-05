@@ -9,6 +9,28 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — `helm/getter`: `GetOptions.Digest` pins an OCI chart to a verified manifest digest, and
+  `GetResolved` reports the digest (core-provider `spec.chart.digest`)**: a caller could request a digest only
+  by concatenating `@sha256:...` into the URI, and nothing reported which manifest a tag resolved to. What
+  oras-go already did for a digest URI (v2.6.2): `Resolve` of a digest reference sends a HEAD and, when the
+  server's `Docker-Content-Digest` differs from the requested digest, fails
+  (`registry/remote/repository.go` generateDescriptor, `refDigest != contentDigest`); with no header it
+  trusts the client's digest. `content.FetchAll` then checks the bytes against the descriptor
+  (`content/storage.go:65` -> `content/reader.go` ReadAll, `VerifyReader`), so the manifest was already
+  verified for a digest URI. The chart layer on `Get`'s streaming path was NOT: `blobStore.Fetch` checks only
+  the response header (`repository.go` verifyContentDigest), and the reader is returned unread. New:
+  `GetOptions.Digest` / `WithDigest` (sha256, 64 lowercase hex). When set, the getter fetches `name@digest`
+  whatever `Version` or a `:tag` in the URI say, verifies the manifest bytes and (reading the layer whole,
+  bounded by `MaxResponseSize`) the chart layer bytes against their digests with its own sha256 as well as
+  oras's, and fails with `ErrDigestMismatch`; a malformed digest is `ErrInvalidDigest` and a URI that pins
+  another digest is `ErrDigestConflict`, both before any request; a non-OCI URI is `ErrDigestUnsupported`
+  (http, tgz and the dispatcher), never ignored. `GetResolved(ctx, uri, opts...)` returns `Result{Reader,
+  ResolvedURI, ManifestDigest}`; `Get` keeps its signature and is a wrapper. The cache key gains the digest
+  (`cacheKeyDigest`; with no digest it is byte-identical to `cacheKey`) and a digest request's entry is
+  independent of `Version`, so a tag-cached chart can never answer a digest request nor the reverse; the
+  manifest digest of a tag fetch is stored beside the entry. `helm.ActionConfig.Digest` carries the pin
+  through the helm client's Install and Upgrade (`buildGetterOpts`). With `Digest` unset behaviour is
+  unchanged. Not covered: a cache hit trusts the cache directory (as before).
 - **2026-12-02 — `kubeutil/eventrecorder`: `Create` and `CreateWithThrottle` return recorders that cap the
   note at 1024 bytes (core-provider#793)**: the apiserver refuses an events.k8s.io/v1 Event whose note is
   over 1024 BYTES (`pkg/apis/core/validation/events.go:184`, in the branch for an Event with `EventTime`

@@ -51,6 +51,7 @@ func TestEveryActionConfigFieldReachesTheHelmAction(t *testing.T) {
 		"LogWriter": "the action config's kube client logging (newActionConfig)",
 		"Verify":    "the chart getter's provenance check (buildGetterOpts -> getter.WithVerify); helm's own Verify acts only in LocateChart, which plumbing never calls",
 		"Keyring":   "the chart getter's provenance check, with Verify",
+		"Digest":    "the chart getter's digest pin (buildGetterOpts -> getter.WithDigest); helm's own Install/Upgrade has no digest",
 	}
 	installOnly := map[string]string{
 		"Replace":     "action.Upgrade has no Replace",

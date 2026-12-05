@@ -15,6 +15,9 @@ var _ Getter = (*repoGetter)(nil)
 type repoGetter struct{}
 
 func (g *repoGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, string, error) {
+	if err := checkDigestOption(opts); err != nil {
+		return nil, "", err
+	}
 	newopts, err := g.resolve(ctx, opts)
 	if err != nil {
 		return nil, "", err
@@ -28,6 +31,9 @@ func (g *repoGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, strin
 
 // getSigned resolves the chart in the repository index and fetches it with the .prov beside it.
 func (g *repoGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChart, error) {
+	if err := checkDigestOption(opts); err != nil {
+		return nil, err
+	}
 	newopts, err := g.resolve(ctx, opts)
 	if err != nil {
 		return nil, err
