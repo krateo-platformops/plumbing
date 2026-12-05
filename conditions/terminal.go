@@ -11,7 +11,7 @@ import "sort"
 // main c1e32e00), where each of these returns childFailed, so that the rollup (is the parent Ready?) and
 // the Helm 4 wait in plumbing/helm4 (can the parent's install stop waiting?) read the same list instead of
 // two copies that drift. ReasonTerminalByDesign is deliberately NOT in it: it is the opposite verdict
-// (healthy, resting by declaration).
+// (healthy, resting by declaration), and lives in the deliberate table (see DeliberateReadyReasons).
 type TerminalReason struct {
 	// Reason is the Ready condition's reason, byte for byte.
 	Reason string
@@ -32,7 +32,9 @@ var terminalReadyReasons = []TerminalReason{
 	{"CreateUnreachable", false},
 	{"NoCreateVerbDeclared", false},
 	{"NoIdentifierRecorded", false},
-	{"CreateOutcomeUnknown", false},
+	// CreateOutcomeUnknown is not here: unstructured-runtime v1.37.0 bounds it (after CreateOutcomeUnresolvedAfter,
+	// 15m by default, it becomes CreateOutcomeUnresolved, which is terminal; transient causes clear on the next
+	// check), so it is converging. Decided 2026-12-05 with core-provider.
 	{"CreateOutcomeUnanswerable", false},
 	{"CreateOutcomeUnresolved", false},
 	{"DeletionWaitsOnCreateOutcome", false},

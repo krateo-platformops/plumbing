@@ -9,6 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — conditions: the deliberate Ready reasons (`TerminalByDesign`, `ZeroEvidence`); `CreateOutcomeUnknown` is not terminal**:
+  new `conditions/deliberate.go`, the counterpart of the terminal table: `DeliberateReadyReasons()` and
+  `IsDeliberateReadyReason(status, reason)` over exactly two (reason, status) rows, `TerminalByDesign`/False and the
+  new `ReasonZeroEvidence`/Unknown (written by the cdc when none of a composition's children can be assessed);
+  readers treat them as done. The two tables never share a reason (tested). `CreateOutcomeUnknown` leaves
+  `terminalReadyReasons` (decided 2026-12-05 with core-provider): unstructured-runtime v1.37.0 bounds it, after
+  `CreateOutcomeUnresolvedAfter` (15m) it becomes `CreateOutcomeUnresolved`, which stays terminal, so it is
+  converging. Terminal table now 29 rows (18 needing False, 11 any non-True status). helm4 untouched.
 - **2026-12-05 — conditions: `ReasonBlockedUntilSpecChange`, one Ready reason for "only a spec change clears this"**:
   new exported constant `"BlockedUntilSpecChange"`: Ready=False, the object is refused and only a change to its own
   spec clears it (the message says what to change). One spelling for three writers with this generic meaning

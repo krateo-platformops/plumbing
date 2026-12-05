@@ -77,6 +77,12 @@ const (
 	// state to be its healthy end state.
 	ReasonTerminalByDesign = "TerminalByDesign"
 
+	// ReasonZeroEvidence is the Ready reason, with status Unknown ONLY, written by Krateo's
+	// composition-dynamic-controller about a composition when none of its children can be assessed, so
+	// nothing is claimed either way. Readers treat Ready=Unknown/ZeroEvidence as done, matching installer's
+	// readiness gate.
+	ReasonZeroEvidence = "ZeroEvidence"
+
 	// ReasonBlockedUntilSpecChange is the Ready reason, with status False, for "this object is refused, and
 	// only a change to the object's OWN spec clears it". Retrying does not help, and nothing outside the
 	// object (credentials, policy, another resource) is expected to clear it. The condition's message
