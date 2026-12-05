@@ -42,6 +42,18 @@ $(SETUP_ENVTEST): | $(LOCALBIN)
 	# needs no branch lookup.
 	GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.0.0-20260125163108-a19ec76a3c5d
 
+# helm4/ is a NESTED MODULE (its own go.mod: helm v4, k8s 0.37, controller-runtime 0.25). The root's
+# `./...` does not descend into it, so every root target above silently skips it; these two run it
+# explicitly. CI runs exactly these (the `helm4` job in .github/workflows/test.yaml).
+.PHONY: helm4-check
+helm4-check: ## Build, vet and test the nested module helm4/ (unit tests, race detector).
+	cd helm4 && go build ./... && go vet ./... && go test ./... -race -count=1
+
+.PHONY: helm4-envtest
+helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests.
+	cd helm4 && KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
+		go vet -tags envtest ./... && go test -tags envtest ./... -race -count=1
+
 .PHONY: test-envtest
 test-envtest: setup-envtest ## Run the envtest (real-apiserver) functional cache-staleness tests.
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
