@@ -66,6 +66,9 @@ func (g *repoGetter) resolve(ctx context.Context, opts GetOptions) (GetOptions, 
 
 	res, err := idx.Get(opts.Repo, opts.Version)
 	if err != nil {
+		if repo.IsNotFound(err) {
+			err = &indexNotFoundError{err: err}
+		}
 		return GetOptions{}, fmt.Errorf("failed to get chart %s@%s from index: %w", opts.Repo, opts.Version, err)
 	}
 	if len(res.URLs) == 0 {

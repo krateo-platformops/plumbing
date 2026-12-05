@@ -3,7 +3,11 @@ package getter
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+
+	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 )
 
 var (
@@ -11,7 +15,28 @@ var (
 	ErrNoHandler = errors.New("no handler found for url")
 
 	// ErrFetchFailed is a generic error for download failures.
+	//
+	// Deprecated: never returned; classify with ErrChartNotFound, ErrUnauthorized or HTTPStatusError.
 	ErrFetchFailed = errors.New("fetch failed")
+
+	// ErrChartNotFound is matched with errors.Is when the chart or version the caller asked for does
+	// not exist: http 404 (on the .tgz or on index.yaml); an OCI 404 or error code MANIFEST_UNKNOWN,
+	// NAME_UNKNOWN or BLOB_UNKNOWN; a repository index.yaml that loads but has no entry for the chart
+	// name or for the requested version. Transient causes (5xx, 429, timeouts, DNS and connection
+	// errors) never match. The typed status errors stay available through errors.As
+	// (*HTTPStatusError, and *errcode.ErrorResponse from oras-go), and Error() text is unchanged.
+	//
+	// A provenance failure (a missing or forbidden .prov, over http or in an OCI manifest) classifies
+	// only as ErrProvenance, never as ErrChartNotFound or ErrUnauthorized: the chart is present and
+	// only its verification failed. The OCI provenance-layer fetch formats the oras error with %v
+	// into ErrProvenance, deliberately dropping its type for that reason.
+	ErrChartNotFound = errors.New("chart not found")
+
+	// ErrUnauthorized is matched with errors.Is when the registry or repository refused the caller's
+	// credentials or access: http 401 or 403; an OCI 401, 403 or error code UNAUTHORIZED or DENIED.
+	// Transient causes never match. The typed status errors stay available through errors.As
+	// (*HTTPStatusError, and *errcode.ErrorResponse from oras-go), and Error() text is unchanged.
+	ErrUnauthorized = errors.New("chart fetch unauthorized")
 
 	// ErrInvalidRepoRef is returned when a repo URL is malformed.
 	ErrInvalidRepoRef = errors.New("invalid repo reference")
@@ -55,10 +80,88 @@ type HTTPStatusError struct {
 	StatusCode int
 	// Status is the response's status line text, e.g. "503 Service Unavailable".
 	Status string
+
+	// provenance is set only by the .prov fetch: a missing or forbidden .prov is a provenance failure
+	// (ErrProvenance), never "chart not found" or "unauthorized", so Is matches neither sentinel.
+	provenance bool
 }
 
 func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("failed to fetch %s : %s", e.URL, e.Status)
+}
+
+// Is makes a 404 match ErrChartNotFound and a 401 or 403 match ErrUnauthorized; every other status
+// matches neither. A status from the .prov fetch matches neither either. errors.As to *HTTPStatusError is
+// unaffected.
+func (e *HTTPStatusError) Is(target error) bool {
+	if e.provenance {
+		return false
+	}
+	switch target {
+	case ErrChartNotFound:
+		return e.StatusCode == http.StatusNotFound
+	case ErrUnauthorized:
+		return e.StatusCode == http.StatusUnauthorized || e.StatusCode == http.StatusForbidden
+	}
+	return false
+}
+
+// indexNotFoundError is the index lookup's "no entry for the chart name or version". Its text is the
+// original's; it matches ErrChartNotFound and unwraps to the original.
+type indexNotFoundError struct{ err error }
+
+func (e *indexNotFoundError) Error() string        { return e.err.Error() }
+func (e *indexNotFoundError) Unwrap() error        { return e.err }
+func (e *indexNotFoundError) Is(target error) bool { return target == ErrChartNotFound }
+
+// registryError wraps an oras-go failure that means not-found or unauthorized. Error() is the
+// original's text, Unwrap returns it (errors.As still finds *errcode.ErrorResponse), and Is maps it.
+type registryError struct {
+	err      error
+	notFound bool
+}
+
+func (e *registryError) Error() string { return e.err.Error() }
+func (e *registryError) Unwrap() error { return e.err }
+func (e *registryError) Is(target error) bool {
+	if target == ErrChartNotFound {
+		return e.notFound
+	}
+	if target == ErrUnauthorized {
+		return !e.notFound
+	}
+	return false
+}
+
+// wrapRegistryErr wraps err when it is an OCI not-found (404, MANIFEST_UNKNOWN, NAME_UNKNOWN,
+// BLOB_UNKNOWN, or oras-go's errdef.ErrNotFound for a bodiless 404) or unauthorized (401, 403,
+// UNAUTHORIZED, DENIED); any other error, 5xx and 429 included, is returned as it is.
+func wrapRegistryErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errdef.ErrNotFound) {
+		return &registryError{err: err, notFound: true}
+	}
+	var er *errcode.ErrorResponse
+	if !errors.As(err, &er) {
+		return err
+	}
+	switch er.StatusCode {
+	case http.StatusNotFound:
+		return &registryError{err: err, notFound: true}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return &registryError{err: err}
+	}
+	for _, e := range er.Errors {
+		switch e.Code {
+		case errcode.ErrorCodeManifestUnknown, errcode.ErrorCodeNameUnknown, errcode.ErrorCodeBlobUnknown:
+			return &registryError{err: err, notFound: true}
+		case errcode.ErrorCodeUnauthorized, errcode.ErrorCodeDenied:
+			return &registryError{err: err}
+		}
+	}
+	return err
 }
 
 // redactURL removes userinfo from a URL; an unparsable URL is replaced by a placeholder, so no credential can survive.

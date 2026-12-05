@@ -9,6 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — helm/getter: `ErrChartNotFound` and `ErrUnauthorized`, matched by `errors.Is` across http, index and oci**:
+  a consumer classifies a chart-fetch failure without string matching or a default arm. `ErrChartNotFound` covers http
+  404 (.tgz or index.yaml), OCI 404 and MANIFEST_UNKNOWN / NAME_UNKNOWN / BLOB_UNKNOWN (and oras-go's bodiless
+  `errdef.ErrNotFound`), and an index.yaml that loads but has no entry for the chart name or version;
+  `ErrUnauthorized` covers http 401/403 and OCI 401/403/UNAUTHORIZED/DENIED. 5xx, 429, timeouts, DNS and connection
+  errors match neither. `*HTTPStatusError` gains `Is`; OCI errors and index misses are wrapped in unexported types whose
+  `Error()` is the original text and whose `Unwrap()` returns it, so `errors.As` to `*HTTPStatusError` and
+  `*errcode.ErrorResponse` and every message are unchanged. `ErrFetchFailed` (never returned) is marked Deprecated.
 - **2026-12-05 — helm4: requires conditions v1.127.0; paused objects with a pending spec change are Current**:
   `helm4/go.mod` now requires root v1.127.0, so every helm4 consumer gets the Unknown/ReconcilePaused and
   Unknown/ReconcileGracefullyPaused deliberate rows (core-provider#836). No reader code changed: the wait reader
