@@ -81,3 +81,38 @@ func IsTerminalReadyReason(status, reason string) bool {
 	r, ok := terminalByReason[reason]
 	return ok && (!r.NeedsFalse || status == "False")
 }
+
+// The readiness label, decided with authn in the review of plumbing#264 (core-provider#734, P2.2).
+//
+// A CRD labelled
+//
+//	krateo.io/reports-readiness: "true"
+//
+// declares: this kind's controller writes status.observedGeneration and/or a Ready condition; until it
+// does, an object of this kind is not yet reconciled. A reader that waits for a Krateo child (the Helm 4 wait
+// in plumbing/helm4) treats an object of such a kind that has neither as IN PROGRESS. Without the label it
+// reads that object by the kstatus default (no conditions: current), because nothing says a controller will
+// ever write one.
+//
+// THE LABEL GOES ON THE CRD ITSELF, NEVER ON OBJECTS. A kind that carries it PROMISES that its controller
+// eventually writes observedGeneration or a Ready condition on EVERY object of the kind, including one it
+// rejects (Ready=False with a reason is fine). Otherwise the wait hangs on that object until its Timeout.
+//
+// SET BY WHOEVER GENERATES THE CRD, ON THE CRD, never on an object: core-provider for composition CRDs,
+// oasgen-provider for the RestDefinition kinds its rest-dynamic-controller reconciles. Configuration kinds
+// (authn's, the oasgen *Configuration kinds) and the widget / RESTAction kinds do NOT carry it. A status
+// subresource is NOT a substitute: CRD authors declare it for reasons unrelated to readiness (measured on
+// krateo-057: 84 of the 263 *.krateo.io CRDs that declare one have live objects with neither field, among
+// them every widgets.templates.krateo.io kind), and a wait that read it as "reports readiness" would time
+// out every install that renders a portal widget.
+const (
+	// LabelReportsReadiness is the CRD label key.
+	LabelReportsReadiness = "krateo.io/reports-readiness"
+	// LabelReportsReadinessValue is the only value that declares it; any other value, or no label, does not.
+	LabelReportsReadinessValue = "true"
+)
+
+// ReportsReadiness reports whether a CRD's labels declare that its kind's controller reports readiness.
+func ReportsReadiness(crdLabels map[string]string) bool {
+	return crdLabels[LabelReportsReadiness] == LabelReportsReadinessValue
+}

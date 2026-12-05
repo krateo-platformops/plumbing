@@ -52,3 +52,22 @@ func TestTerminalReasonsMatchManagementPolicy(t *testing.T) {
 		}
 	}
 }
+
+// The label is a cross-repository contract: core-provider and oasgen-provider stamp these bytes.
+func TestReportsReadinessLabel(t *testing.T) {
+	if conditions.LabelReportsReadiness != "krateo.io/reports-readiness" || conditions.LabelReportsReadinessValue != "true" {
+		t.Fatalf("label contract changed: %q=%q", conditions.LabelReportsReadiness, conditions.LabelReportsReadinessValue)
+	}
+	for labels, want := range map[string]bool{"true": true, "True": false, "false": false, "": false, "1": false} {
+		got := conditions.ReportsReadiness(map[string]string{conditions.LabelReportsReadiness: labels})
+		if labels == "" {
+			got = conditions.ReportsReadiness(map[string]string{})
+		}
+		if got != want {
+			t.Errorf("value %q: %v, want %v", labels, got, want)
+		}
+	}
+	if conditions.ReportsReadiness(nil) {
+		t.Error("no labels must not declare it")
+	}
+}
