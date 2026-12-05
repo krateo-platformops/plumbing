@@ -506,3 +506,93 @@ func TestKrateoReaderNamesTheGrantOnForbidden(t *testing.T) {
 		t.Errorf("other errors keep the generic text with the API error, got %q", got)
 	}
 }
+
+// stamped returns u with status.observedAnnotationsDigest set to v and its annotations to ann.
+func stamped(u *unstructured.Unstructured, ann map[string]string, v any) *unstructured.Unstructured {
+	u.SetAnnotations(ann)
+	st, _ := u.Object["status"].(map[string]any)
+	if st == nil {
+		st = map[string]any{}
+		u.Object["status"] = st
+	}
+	if v != nil {
+		st[conditions.StatusFieldObservedAnnotationsDigest] = v
+	}
+	return u
+}
+
+// TestKrateoStatusJudgedAnnotationsStamp: judged-annotations stamp (2026-12-05).
+func TestKrateoStatusJudgedAnnotationsStamp(t *testing.T) {
+	const mp = "krateo.io/management-policy"
+	live := map[string]string{mp: "Observe"}
+	liveDigest := conditions.JudgedAnnotationsDigest(live)
+	oldDigest := conditions.JudgedAnnotationsDigest(nil)
+	if liveDigest == oldDigest {
+		t.Fatal("management-policy must be a judged annotation, or the mismatch cases test nothing")
+	}
+	verdicts := []struct {
+		name string
+		cond map[string]any
+		want status.Status // the verdict with no stamp or an equal one
+	}{
+		{"Ready=True", ready("True", "Available"), status.CurrentStatus},
+		{"terminal HooksMayNotHaveRun", ready("False", "HooksMayNotHaveRun"), status.FailedStatus},
+		{"deliberate ReconcilePaused", ready("Unknown", "ReconcilePaused"), status.CurrentStatus},
+	}
+	for _, v := range verdicts {
+		t.Run(v.name, func(t *testing.T) {
+			if got := verdict(t, stamped(krateoCR(v.cond), live, nil)); got != v.want {
+				t.Errorf("stamp absent: %s, want %s", got, v.want)
+			}
+			if got := verdict(t, stamped(krateoCR(v.cond), live, "")); got != v.want {
+				t.Errorf("stamp empty (absent): %s, want %s", got, v.want)
+			}
+			if got := verdict(t, stamped(krateoCR(v.cond), live, liveDigest)); got != v.want {
+				t.Errorf("stamp equal: %s, want %s", got, v.want)
+			}
+			if got := verdict(t, stamped(krateoCR(v.cond), live, oldDigest)); got != status.InProgressStatus {
+				t.Errorf("stamp mismatched: %s, want InProgress", got)
+			}
+			// An unlisted annotation edited after the stamp changes nothing.
+			withUnlisted := map[string]string{mp: "Observe", "krateo.io/drift-repeats": "3"}
+			if conditions.IsJudgedAnnotation("krateo.io/drift-repeats") {
+				t.Fatal("krateo.io/drift-repeats is judged now: pick another unlisted annotation")
+			}
+			if got := verdict(t, stamped(krateoCR(v.cond), withUnlisted, liveDigest)); got != v.want {
+				t.Errorf("unlisted annotation added: %s, want %s", got, v.want)
+			}
+		})
+	}
+
+	t.Run("mismatch message names both digests", func(t *testing.T) {
+		res, err := krateoStatus(stamped(krateoCR(ready("True", "Available")), live, oldDigest), func() (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("judged annotations changed since the verdict (observedAnnotationsDigest %s, live %s)", oldDigest, liveDigest)
+		if res.Message != want {
+			t.Errorf("message %q, want %q", res.Message, want)
+		}
+	})
+
+	t.Run("rule 1 wins over a mismatched stamp", func(t *testing.T) {
+		u := withGen(stamped(krateoCR(ready("True", "Available")), live, oldDigest), 3, 2)
+		res, err := krateoStatus(u, func() (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != status.InProgressStatus || !strings.Contains(res.Message, "generation 3 not yet observed") {
+			t.Errorf("got %s %q, want InProgress with the generation message", res.Status, res.Message)
+		}
+	})
+
+	t.Run("non-string stamp is InProgress", func(t *testing.T) {
+		res, err := krateoStatus(stamped(krateoCR(ready("True", "Available")), live, int64(7)), func() (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != status.InProgressStatus || !strings.Contains(res.Message, "not a string") {
+			t.Errorf("got %s %q, want InProgress naming the type", res.Status, res.Message)
+		}
+	})
+}

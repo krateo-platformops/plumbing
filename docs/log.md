@@ -17,6 +17,12 @@ timestamp: 2026-08-07T00:00:00Z
   (`JudgedAnnotationsDigest`). The bytes already existed as `managementpolicy.ReasonInvalid` and
   `ReasonDeletionPolicyInvalid`, so no constants were added; the test pins them. Reader before writer: provider-runtime
   pins this release before writing the reasons.
+- **2026-12-05 — helm4: the wait reads InProgress while `status.observedAnnotationsDigest` differs from the live judged annotations (intended tag: helm4/v0.4.0)**:
+  the reader half of the judged-annotations stamp. A new rule 2 in `krateoStatus`, right after the observedGeneration
+  rule and before any Ready evaluation: a present stamp that differs from `conditions.JudgedAnnotationsDigest` of the
+  live annotations is InProgress whatever Ready says (Ready=True, deliberate, terminal), so the wait no longer fails
+  fast on a verdict that predates an annotation fix. Absent stamp: unchanged. Needs root v1.129.0. New behaviour, so
+  a minor bump; not tagged yet.
 - **2026-12-05 — conditions: `JudgedAnnotations`, `JudgedAnnotationsDigest` and `StatusFieldObservedAnnotationsDigest` (core-provider#836)**:
   the shared vocabulary for the "judged-annotations stamp". A Ready verdict can be refuted by an annotation edit, which
   does not bump `metadata.generation`, so `observedGeneration` cannot prove a verdict postdates it. Controllers will

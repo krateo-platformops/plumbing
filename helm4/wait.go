@@ -103,7 +103,12 @@ var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version:
 //  1. status.observedGeneration present and < metadata.generation      InProgress ("generation N not yet observed"):
 //     whatever Ready says was written for an older spec. Read first, because an upgrade that changes a
 //     child's spec leaves the OLD Ready=True in place until the child's controller rewrites it.
-//  2. no observedGeneration AND no Ready condition, on a kind whose CRD
+//  2. status.observedAnnotationsDigest present and != conditions.JudgedAnnotationsDigest(the live
+//     annotations)                                                           InProgress ("judged annotations changed since the verdict"),
+//     whatever Ready says, Ready=True, a deliberate or a terminal reason alike. Absent (a writer not yet
+//     migrated) falls through unchanged; a present non-string value counts as a mismatch. Read right after
+//     rule 1, which wins when both apply. Judged-annotations stamp (2026-12-05).
+//  3. no observedGeneration AND no Ready condition, on a kind whose CRD
 //     carries the label krateo.io/reports-readiness: "true"                InProgress ("not yet reported"): a new child
 //     (the same object on a kind whose CRD does not carry it                its controller has not reconciled yet
 //     falls through to kstatus)                                              (Current)
@@ -121,6 +126,15 @@ var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version:
 //	no Ready condition (and check 2 not applicable)     kstatus default (Current unless a generic rule says otherwise)
 //
 // A paused object with a pending spec change rests deliberately (core-provider#836): it writes Unknown, not True.
+//
+// WHAT THE ANNOTATIONS STAMP PROVES (judged-annotations stamp, 2026-12-05). An annotation edit does not bump
+// metadata.generation, so observedGeneration cannot tell a verdict from before the edit from one after it, and
+// a wait could fail fast on an old terminal verdict a release has just fixed by editing an annotation. The stamp
+// proves the verdict was computed with the CURRENT values of the annotations listed in
+// conditions.JudgedAnnotations (conditions.IsJudgedAnnotation); an unlisted annotation changes nothing. It does
+// not cover cross-object inputs: child health, a CompositionDefinition-level setting, a ClusterRole's grant
+// annotations. A kind whose controller is not running never re-stamps, so after a judged-annotation edit the
+// wait reads InProgress until its timeout, which is intended.
 //
 // ZeroEvidence is what composition-dynamic-controller writes when none of a composition's children can be
 // assessed, and installer's readiness gate already accepts it as ready, so a Helm wait must not sit out its
@@ -290,6 +304,21 @@ func observedGenerationOf(u *unstructured.Unstructured) (int64, bool) {
 	return 0, false
 }
 
+// observedAnnotationsDigestOf returns status.observedAnnotationsDigest and whether the object carries one:
+// present means the key exists as a non-empty string. A present value of another type is reported through
+// wrongType (it counts as present and mismatched).
+func observedAnnotationsDigestOf(u *unstructured.Unstructured) (value string, present bool, wrongType string) {
+	v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", conditions.StatusFieldObservedAnnotationsDigest)
+	if !found || v == nil {
+		return "", false, ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", true, fmt.Sprintf("%T", v)
+	}
+	return s, s != "", ""
+}
+
 // krateoStatus is the pure function the reader runs. reportsReadiness says whether the object's CRD
 // carries the readiness label; it is called only when the object carries neither observedGeneration nor
 // a Ready condition, and what it answers is read from the CRD, never inferred from the object.
@@ -297,6 +326,14 @@ func krateoStatus(u *unstructured.Unstructured, reportsReadiness func() (bool, e
 	og, hasOG := observedGenerationOf(u)
 	if hasOG && og < u.GetGeneration() {
 		return &status.Result{Status: status.InProgressStatus, Message: fmt.Sprintf("generation %d not yet observed (observedGeneration %d)", u.GetGeneration(), og)}, nil
+	}
+	if stamp, hasStamp, badType := observedAnnotationsDigestOf(u); hasStamp {
+		if badType != "" {
+			return &status.Result{Status: status.InProgressStatus, Message: fmt.Sprintf("status.%s is a %s, not a string", conditions.StatusFieldObservedAnnotationsDigest, badType)}, nil
+		}
+		if live := conditions.JudgedAnnotationsDigest(u.GetAnnotations()); stamp != live {
+			return &status.Result{Status: status.InProgressStatus, Message: fmt.Sprintf("judged annotations changed since the verdict (observedAnnotationsDigest %s, live %s)", stamp, live)}, nil
+		}
 	}
 	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	for _, c := range conds {
