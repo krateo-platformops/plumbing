@@ -1,6 +1,7 @@
 package getter
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -48,16 +49,44 @@ type ociManifest struct {
 	repo      *remote.Repository
 	manifest  ocispec.Manifest
 	refString string
+	// digest is the manifest digest the reference resolved to; its bytes were verified against it.
+	digest string
+	// manifestBytes are the manifest's bytes as fetched (verified against digest).
+	manifestBytes []byte
 }
 
 func (g *ociGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, string, error) {
+	r, info, err := g.getResolved(ctx, opts)
+	return r, info.uri, err
+}
+
+// getResolved is Get plus the manifest digest the chart came from.
+func (g *ociGetter) getResolved(ctx context.Context, opts GetOptions) (io.Reader, fetchInfo, error) {
 	m, err := g.resolveManifest(ctx, opts)
 	if err != nil {
-		return nil, "", err
+		return nil, fetchInfo{}, err
 	}
 	chartLayerDesc, err := chartLayer(m.manifest)
 	if err != nil {
-		return nil, "", err
+		return nil, fetchInfo{}, err
+	}
+
+	// With a pinned Digest the layer is read whole and verified against the manifest's layer
+	// descriptor before any byte reaches the caller (bounded by MaxResponseSize, as getSigned). The
+	// streaming path below checks only the Docker-Content-Digest header of the response
+	// (oras-go registry/remote/repository.go blobStore.Fetch), not the bytes.
+	if opts.Digest != "" {
+		if chartLayerDesc.Size > MaxResponseSize {
+			return nil, fetchInfo{}, fmt.Errorf("chart layer of %s exceeds %d bytes", m.refString, MaxResponseSize)
+		}
+		b, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
+		if err != nil {
+			return nil, fetchInfo{}, fmt.Errorf("failed to fetch layer %s: %w", chartLayerDesc.Digest, classifyFetchErr(err, "chart layer", opts.Digest != ""))
+		}
+		if err := verifyBytesDigest(b, chartLayerDesc.Digest.String(), "chart layer "+chartLayerDesc.Digest.String()); err != nil {
+			return nil, fetchInfo{}, err
+		}
+		return bytes.NewReader(b), fetchInfo{uri: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
 	}
 
 	// 8. Stream the Layer
@@ -65,10 +94,10 @@ func (g *ociGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, string
 	// This does NOT load the chart data into memory.
 	rc, err := m.repo.Fetch(ctx, *chartLayerDesc)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to start stream for layer %s: %w", chartLayerDesc.Digest, err)
+		return nil, fetchInfo{}, fmt.Errorf("failed to start stream for layer %s: %w", chartLayerDesc.Digest, err)
 	}
 
-	return rc, "oci://" + m.refString, nil
+	return rc, fetchInfo{uri: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
 }
 
 // getSigned reads the chart layer and the provenance layer of ONE manifest, so a tag moved between
@@ -99,7 +128,12 @@ func (g *ociGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChar
 	}
 	chart, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch layer %s: %w", chartLayerDesc.Digest, err)
+		return nil, fmt.Errorf("failed to fetch layer %s: %w", chartLayerDesc.Digest, classifyFetchErr(err, "chart layer", opts.Digest != ""))
+	}
+	if opts.Digest != "" {
+		if err := verifyBytesDigest(chart, chartLayerDesc.Digest.String(), "chart layer "+chartLayerDesc.Digest.String()); err != nil {
+			return nil, err
+		}
 	}
 	prov, err := content.FetchAll(ctx, m.repo, *provDesc)
 	if err != nil {
@@ -109,7 +143,7 @@ func (g *ociGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChar
 	if err != nil {
 		return nil, err
 	}
-	return &signedChart{chart: chart, prov: prov, fileName: name, resolvedURI: "oci://" + m.refString}, nil
+	return &signedChart{chart: chart, prov: prov, fileName: name, resolvedURI: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
 }
 
 // resolveManifest resolves opts' reference (discovering the latest semver tag when none is given)
@@ -119,10 +153,20 @@ func (g *ociGetter) resolveManifest(ctx context.Context, opts GetOptions) (*ociM
 		return nil, fmt.Errorf("uri '%s' is not a valid OCI ref", opts.URI)
 	}
 
+	if err := checkDigestOption(opts); err != nil {
+		return nil, err
+	}
+
 	// 1. Prepare URI (remove oci:// prefix)
 	refString := strings.TrimPrefix(opts.URI, "oci://")
 	if opts.Repo != "" {
 		refString = fmt.Sprintf("%s/%s", refString, opts.Repo)
+	}
+
+	// A requested Digest decides the reference: name@digest, whatever tag the uri or Version carry.
+	if opts.Digest != "" {
+		name, _ := splitRefDigest(refString)
+		refString = stripTag(name) + "@" + opts.Digest
 	}
 
 	// Add tag/version if missing and not using digest
@@ -192,14 +236,22 @@ func (g *ociGetter) resolveManifest(ctx context.Context, opts GetOptions) (*ociM
 	// 5. Resolve Tag -> Descriptor
 	desc, err := repo.Resolve(ctx, reference)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve reference %s: %w - %s", refString, err, reference)
+		return nil, fmt.Errorf("failed to resolve reference %s: %w - %s", refString, classifyFetchErr(err, "manifest", opts.Digest != ""), reference)
 	}
 
 	// 6. Download Manifest
 	// FetchAll is acceptable here as the manifest is small (KB), so loading it into RAM is safe.
 	manifestBytes, err := content.FetchAll(ctx, repo, desc)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch manifest: %w", err)
+		return nil, fmt.Errorf("failed to fetch manifest: %w", classifyFetchErr(err, "manifest", opts.Digest != ""))
+	}
+	if opts.Digest != "" {
+		if desc.Digest.String() != opts.Digest {
+			return nil, fmt.Errorf("%w: the registry resolved %s to %s", ErrDigestMismatch, opts.Digest, desc.Digest)
+		}
+		if err := verifyBytesDigest(manifestBytes, opts.Digest, "manifest"); err != nil {
+			return nil, err
+		}
 	}
 
 	var manifest ocispec.Manifest
@@ -207,7 +259,7 @@ func (g *ociGetter) resolveManifest(ctx context.Context, opts GetOptions) (*ociM
 		return nil, fmt.Errorf("failed to parse manifest: %w", err)
 	}
 
-	return &ociManifest{repo: repo, manifest: manifest, refString: refString}, nil
+	return &ociManifest{repo: repo, manifest: manifest, refString: refString, digest: desc.Digest.String(), manifestBytes: manifestBytes}, nil
 }
 
 // chartLayer picks the chart's layer from a manifest.

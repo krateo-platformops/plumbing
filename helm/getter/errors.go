@@ -23,6 +23,21 @@ var (
 
 	// ErrNoKeyring is returned when Verify is set without a keyring.
 	ErrNoKeyring = errors.New("chart provenance verification requested without a keyring")
+
+	// ErrInvalidDigest is returned when GetOptions.Digest is not sha256:<64 lowercase hex digits>.
+	ErrInvalidDigest = errors.New("invalid chart digest")
+
+	// ErrDigestConflict is returned when GetOptions.Digest is set and the URI already pins a
+	// different digest (uri@sha256:...).
+	ErrDigestConflict = errors.New("chart digest conflicts with the digest in the uri")
+
+	// ErrDigestMismatch is returned when GetOptions.Digest is set and the registry served a manifest
+	// or chart layer whose bytes do not hash to the digest they were requested (or declared) by.
+	ErrDigestMismatch = errors.New("chart digest mismatch")
+
+	// ErrDigestUnsupported is returned when GetOptions.Digest is set on a non-OCI uri (chart
+	// repository or .tgz URL), which has no content digest to verify; the digest is refused, not ignored.
+	ErrDigestUnsupported = errors.New("chart digest is supported only for oci:// uris")
 )
 
 // HTTPStatusError is returned (possibly wrapped with %w by outer layers) when the http getter
