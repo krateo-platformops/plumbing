@@ -9,6 +9,12 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — conditions: `JudgedAnnotations`, `JudgedAnnotationsDigest` and `StatusFieldObservedAnnotationsDigest` (core-provider#836)**:
+  the shared vocabulary for the "judged-annotations stamp". A Ready verdict can be refuted by an annotation edit, which
+  does not bump `metadata.generation`, so `observedGeneration` cannot prove a verdict postdates it. Controllers will
+  stamp `status.observedAnnotationsDigest` with the digest of the 13 listed verdict-relevant annotations they judged,
+  and the helm4 wait will keep waiting while the stamp differs from the live digest. Canonical form: listed keys present,
+  sorted, `<len(key)>:<key><len(value)>:<value>`, `sha256:` + hex. Vocabulary only: no reader or writer changed yet.
 - **2026-12-05 — helm/getter: `ErrChartNotFound` and `ErrUnauthorized`, matched by `errors.Is` across http, index and oci**:
   a consumer classifies a chart-fetch failure without string matching or a default arm. `ErrChartNotFound` covers http
   404 (.tgz or index.yaml), OCI 404 and MANIFEST_UNKNOWN / NAME_UNKNOWN / BLOB_UNKNOWN (and oras-go's bodiless
