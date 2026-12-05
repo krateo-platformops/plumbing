@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -169,7 +170,20 @@ func (i IndexFile) Get(name, version string) (*ChartVersion, error) {
 			return ver, nil
 		}
 	}
-	return nil, fmt.Errorf("no chart version found for %s-%s", name, version)
+	return nil, &versionNotFoundError{msg: fmt.Sprintf("no chart version found for %s-%s", name, version)}
+}
+
+// versionNotFoundError is IndexFile.Get's "the chart is there, no version satisfies the request".
+// Its text is the message Get has always returned; IsNotFound recognises it.
+type versionNotFoundError struct{ msg string }
+
+func (e *versionNotFoundError) Error() string { return e.msg }
+
+// IsNotFound reports whether err, from IndexFile.Get, means the index has no entry for the chart
+// name or none for the requested version (as opposed to an invalid version constraint).
+func IsNotFound(err error) bool {
+	var vn *versionNotFoundError
+	return errors.Is(err, ErrNoChartName) || errors.Is(err, ErrNoChartVersion) || errors.As(err, &vn)
 }
 
 // Merge merges the given index file into this index.

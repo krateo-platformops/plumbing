@@ -94,7 +94,7 @@ func (g *ociGetter) getResolved(ctx context.Context, opts GetOptions) (io.Reader
 	// This does NOT load the chart data into memory.
 	rc, err := m.repo.Fetch(ctx, *chartLayerDesc)
 	if err != nil {
-		return nil, fetchInfo{}, fmt.Errorf("failed to start stream for layer %s: %w", chartLayerDesc.Digest, err)
+		return nil, fetchInfo{}, fmt.Errorf("failed to start stream for layer %s: %w", chartLayerDesc.Digest, wrapRegistryErr(err))
 	}
 
 	return rc, fetchInfo{uri: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
@@ -222,7 +222,7 @@ func (g *ociGetter) resolveManifest(ctx context.Context, opts GetOptions) (*ociM
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to list tags for discovery: %w", err)
+			return nil, fmt.Errorf("failed to list tags for discovery: %w", wrapRegistryErr(err))
 		}
 
 		latest, err := findBestSemverMatch(tags)

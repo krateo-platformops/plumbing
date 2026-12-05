@@ -95,8 +95,11 @@ func verifyBytesDigest(b []byte, want, what string) error {
 // io.ErrUnexpectedEOF (a truncated read) is deliberately NOT a mismatch: it is a transport failure, the
 // bytes read were never wrong, and a caller should retry it.
 func classifyFetchErr(err error, what string, pinned bool) error {
-	if err == nil || !pinned {
-		return err
+	if err == nil {
+		return nil
+	}
+	if !pinned {
+		return wrapRegistryErr(err)
 	}
 	// The text match below is pinned by TestDigest_TamperedRegistryIsErrDigestMismatch, case "manifest
 	// header names another digest": it fails if oras-go rewords this message.
@@ -104,7 +107,7 @@ func classifyFetchErr(err error, what string, pinned bool) error {
 		strings.Contains(err.Error(), "digest mismatch in Docker-Content-Digest") {
 		return fmt.Errorf("%w: %s: %v", ErrDigestMismatch, what, err)
 	}
-	return err
+	return wrapRegistryErr(err)
 }
 
 // fetchInfo is what a getter reports besides the chart reader.
