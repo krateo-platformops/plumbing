@@ -143,9 +143,9 @@ func TestJudgedAnnotationsDigestVectors(t *testing.T) {
 		t.Errorf("colon value = %s, want %s", got, colonHex)
 	}
 	for _, collide := range []string{
-		"krateo.io/external-name1:a",           // no lengths at all
-		"23:krateo.io/external-name1:a",        // key length only
-		"23:krateo.io/external-name1:1:a",      // wrong value length
+		"krateo.io/external-name1:a",      // no lengths at all
+		"23:krateo.io/external-name1:a",   // key length only
+		"23:krateo.io/external-name1:1:a", // wrong value length
 	} {
 		if got == canon(collide) {
 			t.Errorf("digest collides with %q", collide)
