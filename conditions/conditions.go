@@ -83,6 +83,22 @@ const (
 	// readiness gate.
 	ReasonZeroEvidence = "ZeroEvidence"
 
+	// ReasonReconcilePaused is the Ready reason unstructured-runtime writes on every pass of an object
+	// carrying the krateo.io/paused annotation (or the management-policy pause). With status True it means
+	// paused with nothing pending. With status Unknown it means paused while a spec change is pending
+	// (generation > status.observedGeneration), written together with status.observedGeneration in the same
+	// write (core-provider#836, decided 2026-12-05). Readers treat Unknown/ReconcilePaused as a deliberate
+	// resting state (done), not a failure and not converging.
+	ReasonReconcilePaused = "ReconcilePaused"
+
+	// ReasonReconcileGracefullyPaused is the Ready reason composition-dynamic-controller writes for an
+	// object carrying the krateo.io/gracefully-paused annotation. With status True it means paused with
+	// nothing pending. With status Unknown it means paused while a spec change is pending (generation >
+	// status.observedGeneration), written together with status.observedGeneration in the same write
+	// (core-provider#836, decided 2026-12-05). Readers treat Unknown/ReconcileGracefullyPaused as a
+	// deliberate resting state (done), not a failure and not converging.
+	ReasonReconcileGracefullyPaused = "ReconcileGracefullyPaused"
+
 	// ReasonBlockedUntilSpecChange is the Ready reason, with status False, for "this object is refused, and
 	// only a change to the object's OWN spec clears it". Retrying does not help, and nothing outside the
 	// object (credentials, policy, another resource) is expected to clear it. The condition's message
