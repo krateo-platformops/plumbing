@@ -39,9 +39,15 @@ import (
 // The reasons both runtimes report, so the literal is one and the same in each (D2, D4).
 const (
 	// ReasonInvalid (Synced=False): the annotation did not parse; Policy.Invalid says why.
+	// provider-runtime also writes Ready=False/<reason> for kinds that opt into the judged-annotations
+	// stamp; that Ready form is terminal (conditions terminal table) and clears by a metadata edit,
+	// paired with status.observedAnnotationsDigest.
 	ReasonInvalid = "ManagementPolicyInvalid"
 	// ReasonDeletionPolicyInvalid (Synced=False): krateo.io/deletion-policy is neither delete nor
 	// orphan; the resource is kept, and Decision.DeletionInvalid says why.
+	// provider-runtime also writes Ready=False/<reason> for kinds that opt into the judged-annotations
+	// stamp; that Ready form is terminal (conditions terminal table) and clears by a metadata edit,
+	// paired with status.observedAnnotationsDigest.
 	ReasonDeletionPolicyInvalid = "DeletionPolicyInvalid"
 	// ReasonCreateWithheld (Ready=False, verdict failed): the external resource is absent and the
 	// policy withholds create. Only a human changes it.
