@@ -3,12 +3,14 @@ package getter
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content"
 )
 
@@ -83,19 +85,74 @@ func verifyBytesDigest(b []byte, want, what string) error {
 	return nil
 }
 
-// classifyFetchErr turns oras-go's digest-mismatch failures into ErrDigestMismatch. oras reports a
-// body that does not hash to the descriptor (content.ErrMismatchedDigest, ErrTrailingData) with
-// sentinels, and a Docker-Content-Digest header that disagrees with the requested digest
+// classifyFetchErr turns oras-go's digest-mismatch failures into ErrDigestMismatch, and ONLY for a
+// pinned request (pinned = GetOptions.Digest is set): a tag request has no digest it could mismatch, so
+// its errors pass through untouched and a tag request never returns ErrDigestMismatch.
+//
+// oras reports a body that does not hash to the descriptor with sentinels (content.ErrMismatchedDigest,
+// content.ErrTrailingData) and a Docker-Content-Digest header that disagrees with the requested digest
 // (registry/remote/repository.go generateDescriptor and verifyContentDigest) only as text.
-func classifyFetchErr(err error, what string) error {
-	if err == nil {
-		return nil
+// io.ErrUnexpectedEOF (a truncated read) is deliberately NOT a mismatch: it is a transport failure, the
+// bytes read were never wrong, and a caller should retry it.
+func classifyFetchErr(err error, what string, pinned bool) error {
+	if err == nil || !pinned {
+		return err
 	}
-	if errors.Is(err, content.ErrMismatchedDigest) || errors.Is(err, content.ErrTrailingData) || errors.Is(err, io.ErrUnexpectedEOF) ||
+	// The text match below is pinned by TestDigest_TamperedRegistryIsErrDigestMismatch, case "manifest
+	// header names another digest": it fails if oras-go rewords this message.
+	if errors.Is(err, content.ErrMismatchedDigest) || errors.Is(err, content.ErrTrailingData) ||
 		strings.Contains(err.Error(), "digest mismatch in Docker-Content-Digest") {
 		return fmt.Errorf("%w: %s: %v", ErrDigestMismatch, what, err)
 	}
 	return err
+}
+
+// fetchInfo is what a getter reports besides the chart reader.
+type fetchInfo struct {
+	uri            string // the resolved URI
+	manifestDigest string
+	manifestBytes  []byte // the manifest as fetched; cached beside a pinned chart so a hit can be re-verified
+}
+
+// manifestSidecarKey is the cache key of the manifest bytes stored beside a digest-pinned chart.
+func manifestSidecarKey(key string) string { return key + "\x00manifest" }
+
+// pinnedCacheOK re-verifies a cached chart for a digest-pinned request, rooted in the digest the
+// caller asked for rather than in anything the cache says about itself: the cached manifest must hash
+// to pin, and the cached chart must be the layer that manifest describes (size and sha256). A missing
+// manifest (an entry written before this check, or one whose sidecar was lost) is NOT trusted.
+func pinnedCacheOK(manifest, chart []byte, pin string) bool {
+	if len(manifest) == 0 || len(chart) == 0 {
+		return false
+	}
+	if verifyBytesDigest(manifest, pin, "cached manifest") != nil {
+		return false
+	}
+	var m ocispec.Manifest
+	if json.Unmarshal(manifest, &m) != nil {
+		return false
+	}
+	l, err := chartLayer(m)
+	if err != nil || l.Size != int64(len(chart)) {
+		return false
+	}
+	return verifyBytesDigest(chart, l.Digest.String(), "cached chart") == nil
+}
+
+// readCached reads a cache entry fully, bounded; ok is false when it is absent or unreadable.
+func readCached(c interface {
+	Get(uri, version string) (io.ReadCloser, bool)
+}, key, version string, limit int64) ([]byte, bool) {
+	rc, ok := c.Get(key, version)
+	if !ok {
+		return nil, false
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil || int64(len(b)) > limit {
+		return nil, false
+	}
+	return b, true
 }
 
 // cacheKeyDigest is cacheKey plus the requested digest. With no digest it is cacheKey exactly, so

@@ -22,6 +22,7 @@ type signedChart struct {
 	resolvedURI string
 	// manifestDigest is the OCI manifest digest the pair came from ("" for a non-OCI source).
 	manifestDigest string
+	manifestBytes  []byte
 }
 
 // provenanceGetter is implemented by every getter that can serve Verify: it returns the chart and
@@ -84,10 +85,19 @@ func getVerified(ctx context.Context, g Getter, o GetOptions, key, cacheVersion 
 	nameKey := key + "\x00provname"
 	if o.Cache != nil {
 		if sc, ok := cachedSigned(o.Cache, key, provKey, nameKey, cacheVersion); ok {
-			if err := verifyProvenance(sc.chart, sc.prov, sc.fileName, o.Keyring); err != nil {
-				return nil, "", "", err
+			// A pinned hit must also re-verify against the pin (pinnedCacheOK); otherwise it is a
+			// miss and the chart is fetched again. Provenance is checked on every hit as before.
+			pinnedOK := true
+			if o.Digest != "" {
+				man, ok := readCached(o.Cache, manifestSidecarKey(key), cacheVersion, 4<<20)
+				pinnedOK = ok && pinnedCacheOK(man, sc.chart, o.Digest)
 			}
-			return bytes.NewReader(sc.chart), o.Version, o.Digest, nil
+			if pinnedOK {
+				if err := verifyProvenance(sc.chart, sc.prov, sc.fileName, o.Keyring); err != nil {
+					return nil, "", "", err
+				}
+				return bytes.NewReader(sc.chart), o.Version, o.Digest, nil
+			}
 		}
 	}
 	pg, ok := g.(provenanceGetter)
@@ -107,13 +117,24 @@ func getVerified(ctx context.Context, g Getter, o GetOptions, key, cacheVersion 
 		for _, e := range []struct {
 			k string
 			b []byte
-		}{{key, sc.chart}, {provKey, sc.prov}, {nameKey, []byte(sc.fileName)}} {
+		}{{key, sc.chart}, {provKey, sc.prov}, {nameKey, []byte(sc.fileName)}, {manifestSidecarKey(key), pinnedSidecar(o, sc)}} {
+			if e.b == nil {
+				continue
+			}
 			if err := o.Cache.Set(e.k, cacheVersion, bytes.NewReader(e.b)); err != nil {
 				return nil, "", "", fmt.Errorf("failed to cache %s: %w", o.URI, err)
 			}
 		}
 	}
 	return bytes.NewReader(sc.chart), sc.resolvedURI, sc.manifestDigest, nil
+}
+
+// pinnedSidecar is the manifest bytes to cache beside a digest-pinned chart (nil when not pinned).
+func pinnedSidecar(o GetOptions, sc *signedChart) []byte {
+	if o.Digest == "" {
+		return nil
+	}
+	return sc.manifestBytes
 }
 
 type cacheReader interface {

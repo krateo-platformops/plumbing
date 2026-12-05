@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,8 @@ type tagRegistry struct {
 	tamperManifest func(d string) []byte
 	// tamperBlob is the same for blobs.
 	tamperBlob func(d string) []byte
+	// truncateBlob, when it returns true for a digest, declares the full Content-Length and sends half.
+	truncateBlob func(d string) bool
 	// manifestHeader overrides the Docker-Content-Digest header sent for a manifest, when set.
 	manifestHeader func(d string) string
 }
@@ -131,6 +135,12 @@ func (r *tagRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		w.Header().Set("Docker-Content-Digest", d)
+		if r.truncateBlob != nil && r.truncateBlob(d) {
+			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			w.WriteHeader(http.StatusOK)
+			w.Write(body[:len(body)/2])
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		w.Write(body)
 	default:
@@ -407,5 +417,220 @@ func TestDigest_UnsetIsUnchanged(t *testing.T) {
 	}
 	if chartText(t, res.Reader) != "CHART-A" || res.ManifestDigest != dA {
 		t.Fatal("tag fetch changed")
+	}
+}
+
+// A truncated read is a transport failure to retry, never a digest mismatch.
+func TestDigest_TruncatedBodyIsNotAMismatch(t *testing.T) {
+	reg, host := startTagRegistry(t)
+	mD, _ := reg.push("1.0.0", "CHART-A")
+	reg.truncateBlob = func(string) bool { return true }
+	_, err := GetResolved(context.Background(), "oci://"+host+"/test/chart", WithDigest(mD))
+	if err == nil {
+		t.Fatal("a truncated layer was served")
+	}
+	if errors.Is(err, ErrDigestMismatch) {
+		t.Fatalf("a truncated body was reported as a digest mismatch: %v", err)
+	}
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a truncated body should surface as io.ErrUnexpectedEOF (retryable), got: %v", err)
+	}
+}
+
+// A request with no Digest has nothing to mismatch: oras's own failures pass through as they did.
+func TestTag_NeverReturnsErrDigestMismatch(t *testing.T) {
+	for name, setup := range map[string]func(r *tagRegistry){
+		"manifest bytes differ": func(r *tagRegistry) {
+			r.tamperManifest = func(d string) []byte {
+				b := bytes.Clone(r.manifests[d])
+				b[len(b)-2] ^= 1
+				return b
+			}
+		},
+		"manifest header names another digest": func(r *tagRegistry) {
+			r.manifestHeader = func(string) string { return digest.FromString("other").String() }
+		},
+		"layer bytes differ": func(r *tagRegistry) {
+			r.tamperBlob = func(d string) []byte { b := bytes.Clone(r.blobs[d]); b[len(b)-1] ^= 1; return b }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, host := startTagRegistry(t)
+			reg.push("1.0.0", "CHART-A")
+			setup(reg)
+			res, err := GetResolved(context.Background(), "oci://"+host+"/test/chart", WithVersion("1.0.0"))
+			if errors.Is(err, ErrDigestMismatch) {
+				t.Fatalf("a tag request returned ErrDigestMismatch: %v", err)
+			}
+			if res != nil {
+				if c, ok := res.Reader.(io.Closer); ok {
+					c.Close()
+				}
+			}
+		})
+	}
+}
+
+func TestPinnedCacheOK(t *testing.T) {
+	reg := newTagRegistry()
+	mD, lD := reg.push("1.0.0", "CHART-A")
+	man, chart := reg.manifests[mD], reg.blobs[lD]
+	flip := func(b []byte) []byte { c := bytes.Clone(b); c[len(c)-1] ^= 1; return c }
+	otherMan, _ := reg.push("2.0.0", "CHART-B")
+	for name, tc := range map[string]struct {
+		man, chart []byte
+		pin        string
+		want       bool
+	}{
+		"good":                 {man, chart, mD, true},
+		"no manifest":          {nil, chart, mD, false},
+		"no chart":             {man, nil, mD, false},
+		"chart altered":        {man, flip(chart), mD, false},
+		"chart is another":     {man, reg.blobs[reg.layerOf(otherMan)], mD, false},
+		"manifest altered":     {flip(man), chart, mD, false},
+		"manifest not the pin": {reg.manifests[otherMan], chart, mD, false},
+	} {
+		if got := pinnedCacheOK(tc.man, tc.chart, tc.pin); got != tc.want {
+			t.Errorf("%s: pinnedCacheOK = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func (r *tagRegistry) layerOf(manifestDigest string) string {
+	var m ocispec.Manifest
+	json.Unmarshal(r.manifests[manifestDigest], &m)
+	return m.Layers[0].Digest.String()
+}
+
+// cacheFiles classifies the cache directory's files: the chart (gzip), the manifest sidecar (JSON).
+func cacheFiles(t *testing.T, dir string) (chart, manifest []string) {
+	t.Helper()
+	filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		switch {
+		case len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b:
+			chart = append(chart, p)
+		case len(b) > 0 && b[0] == '{':
+			manifest = append(manifest, p)
+		}
+		return nil
+	})
+	return
+}
+
+// A pinned cache hit is re-verified: an altered chart, an altered manifest sidecar and a missing
+// sidecar are each a miss that is refetched (and heals), never served.
+func TestDigest_CacheHitIsReverified(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, chart, manifest []string){
+		"tampered chart file": func(t *testing.T, chart, _ []string) {
+			b, _ := os.ReadFile(chart[0])
+			evil := gz("EVIL")
+			_ = b
+			os.WriteFile(chart[0], evil, 0o644)
+		},
+		"tampered manifest sidecar": func(t *testing.T, _, manifest []string) {
+			b, _ := os.ReadFile(manifest[0])
+			b[len(b)-2] ^= 1
+			os.WriteFile(manifest[0], b, 0o644)
+		},
+		"missing sidecar (an old entry)": func(t *testing.T, _, manifest []string) {
+			for _, m := range manifest {
+				os.Remove(m)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, host := startTagRegistry(t)
+			dA, _ := reg.push("1.0.0", "CHART-A")
+			dir := t.TempDir()
+			c, err := cache.NewDiskCache(cache.WithDir(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Stop()
+			get := func() string {
+				res, err := GetResolved(context.Background(), "oci://"+host+"/test/chart", WithCache(c), WithDigest(dA))
+				if err != nil {
+					t.Fatalf("get: %v", err)
+				}
+				return chartText(t, res.Reader)
+			}
+			if get() != "CHART-A" {
+				t.Fatal("first fetch")
+			}
+			n0 := len(reg.refs())
+			if get() != "CHART-A" || len(reg.refs()) != n0 {
+				t.Fatalf("an intact entry should be a hit with no registry request (%d -> %d)", n0, len(reg.refs()))
+			}
+			chart, manifest := cacheFiles(t, dir)
+			if len(chart) != 1 || len(manifest) != 1 {
+				t.Fatalf("expected one chart and one manifest sidecar, found %d and %d", len(chart), len(manifest))
+			}
+			damage(t, chart, manifest)
+			if got := get(); got != "CHART-A" {
+				t.Fatalf("a damaged cache entry served %q", got)
+			}
+			if len(reg.refs()) != n0+1 {
+				t.Fatalf("a damaged entry must be a miss and refetch (manifest GETs %d -> %d)", n0, len(reg.refs()))
+			}
+			if get() != "CHART-A" || len(reg.refs()) != n0+1 {
+				t.Fatal("the refetch should have healed the entry")
+			}
+		})
+	}
+}
+
+type fakeSignedGetter struct{ fetched atomic.Int32 }
+
+func (f *fakeSignedGetter) Get(context.Context, GetOptions) (io.Reader, string, error) {
+	return nil, "", errors.New("unused")
+}
+func (f *fakeSignedGetter) getSigned(context.Context, GetOptions) (*signedChart, error) {
+	f.fetched.Add(1)
+	return nil, errors.New("refetched")
+}
+
+// The Verify/provenance path re-verifies a pinned hit too: a hit that passes reaches the provenance
+// check (which fails here on a missing keyring file); a failing one is a miss and refetches.
+func TestDigest_VerifyPathHitIsReverified(t *testing.T) {
+	reg := newTagRegistry()
+	mD, lD := reg.push("1.0.0", "CHART-A")
+	man, chart := reg.manifests[mD], reg.blobs[lD]
+	for name, tc := range map[string]struct {
+		man, chart []byte
+		refetch    bool
+	}{
+		"intact":           {man, chart, false},
+		"missing sidecar":  {nil, chart, true},
+		"tampered chart":   {man, gz("EVIL"), true},
+		"another manifest": {reg.manifests[func() string { d, _ := reg.push("2.0.0", "CHART-B"); return d }()], chart, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := cache.NewDiskCache(cache.WithDir(t.TempDir()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Stop()
+			o := GetOptions{URI: "oci://r.example/test/chart", Digest: mD, Cache: c, Verify: true, Keyring: filepath.Join(t.TempDir(), "nokeyring")}
+			key := cacheKeyDigest(o.URI, o.Repo, o.Digest)
+			for k, v := range map[string][]byte{key: tc.chart, key + "\x00prov": []byte("p"), key + "\x00provname": []byte("f.tgz")} {
+				c.Set(k, "", bytes.NewReader(v))
+			}
+			if tc.man != nil {
+				c.Set(manifestSidecarKey(key), "", bytes.NewReader(tc.man))
+			}
+			f := &fakeSignedGetter{}
+			_, _, _, err = getVerified(context.Background(), f, o, key, "")
+			if tc.refetch {
+				if f.fetched.Load() != 1 {
+					t.Fatalf("a failing pinned hit must be a miss and refetch; fetched=%d err=%v", f.fetched.Load(), err)
+				}
+			} else if f.fetched.Load() != 0 || !errors.Is(err, ErrProvenance) {
+				t.Fatalf("an intact pinned hit must reach the provenance check; fetched=%d err=%v", f.fetched.Load(), err)
+			}
+		})
 	}
 }

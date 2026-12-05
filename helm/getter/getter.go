@@ -33,7 +33,7 @@ func Get(ctx context.Context, uri string, opts ...Option) (io.Reader, string, er
 
 // resolvedGetter is implemented by a getter that knows the content digest of what it fetched.
 type resolvedGetter interface {
-	getResolved(ctx context.Context, opts GetOptions) (io.Reader, string, string, error)
+	getResolved(ctx context.Context, opts GetOptions) (io.Reader, fetchInfo, error)
 }
 
 // manifestDigestKey is the cache key of the manifest digest stored beside a cached chart.
@@ -82,7 +82,18 @@ func GetResolved(ctx context.Context, uri string, opts ...Option) (*Result, erro
 
 	// Check cache first
 	if o.Cache != nil {
-		if data, ok := o.Cache.Get(key, cacheVersion); ok {
+		if o.Digest != "" {
+			// A pinned hit is re-verified on EVERY hit against the digest asked for (pinnedCacheOK),
+			// so a cache file altered on disk, or an entry with no manifest beside it, is never
+			// served. It is treated as a MISS and refetched, not as an error: the refetch is itself
+			// verified against the registry, rewrites the entry, and a damaged cache file then heals
+			// instead of failing every request until the TTL expires.
+			if chart, ok := readCached(o.Cache, key, cacheVersion, MaxResponseSize); ok {
+				if man, ok := readCached(o.Cache, manifestSidecarKey(key), cacheVersion, 4<<20); ok && pinnedCacheOK(man, chart, o.Digest) {
+					return &Result{Reader: bytes.NewReader(chart), ResolvedURI: o.Version, ManifestDigest: o.Digest}, nil
+				}
+			}
+		} else if data, ok := o.Cache.Get(key, cacheVersion); ok {
 			return &Result{Reader: data, ResolvedURI: o.Version, ManifestDigest: cachedManifestDigest(o, key, cacheVersion)}, nil
 		}
 	}
@@ -99,9 +110,12 @@ func GetResolved(ctx context.Context, uri string, opts ...Option) (*Result, erro
 		b           io.Reader
 		resolvedURI string
 		mdigest     string
+		mbytes      []byte
 	)
 	if rg, ok := g.(resolvedGetter); ok {
-		b, resolvedURI, mdigest, err = rg.getResolved(ctx, o)
+		var info fetchInfo
+		b, info, err = rg.getResolved(ctx, o)
+		resolvedURI, mdigest, mbytes = info.uri, info.manifestDigest, info.manifestBytes
 	} else {
 		b, resolvedURI, err = g.Get(ctx, o)
 	}
@@ -117,6 +131,11 @@ func GetResolved(ctx context.Context, uri string, opts ...Option) (*Result, erro
 		// Close it: cache.Set has already drained the bytes onto disk.
 		if c, ok := b.(io.Closer); ok {
 			_ = c.Close()
+		}
+		if o.Digest != "" && len(mbytes) > 0 {
+			if err := o.Cache.Set(manifestSidecarKey(key), cacheVersion, bytes.NewReader(mbytes)); err != nil {
+				return nil, fmt.Errorf("failed to cache %s: %w", o.URI, err)
+			}
 		}
 		if mdigest != "" {
 			if err := o.Cache.Set(manifestDigestKey(key), cacheVersion, strings.NewReader(mdigest)); err != nil {
