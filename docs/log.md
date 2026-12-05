@@ -15,8 +15,11 @@ timestamp: 2026-08-07T00:00:00Z
   now mandatory on every config (`ErrTimeoutRequired`; Helm turns 0 into an unchosen 30 s, `DefaultOperationTimeout`
   is the cdc's 15m). The actions pass `WaitOptions`: the operation's context (cancelling it stops the wait) and
   `WithKStatusReaders` with a reader that judges a `*.krateo.io` CR (plus `WithKrateoGroups`) by its Ready
-  condition, copying the cdc's `krateoEval`: True and `TerminalByDesign` are ready, the 29 terminal reasons are
-  Failed (Helm stops waiting and reports it), any other Ready is in progress, no Ready falls to kstatus. Helm 4's
+  condition, copying the cdc's `krateoEval`: first a `status.observedGeneration` older than `metadata.generation` is in
+  progress; then True and `TerminalByDesign` are ready, the reasons of root `conditions.IsTerminalReadyReason` (v1.123.0)
+  are Failed (Helm stops waiting and reports it), any other Ready is in progress; a child with neither
+  observedGeneration nor Ready is in progress when its CRD (read, never inferred from the object) has a status
+  subresource and ready (kstatus) when it has none, a controller-less config kind such as authn's ServiceAccount. Helm 4's
   `hookOnly` waiter returns nil from `WaitForDelete` (kube/statuswait.go), so an uninstall under it, and a
   `before-hook-creation` delete, did not wait; the enforcing kube client now hands out a waiter whose
   `WaitForDelete` is the status watcher's. A wait that ends badly is a typed `*WaitError` (`ErrWaitTimedOut`,

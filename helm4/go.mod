@@ -7,7 +7,7 @@ toolchain go1.26.10
 require (
 	github.com/ProtonMail/go-crypto v1.4.1
 	github.com/fluxcd/cli-utils v1.2.2
-	github.com/krateo-platformops/plumbing v1.121.0
+	github.com/krateo-platformops/plumbing v1.123.0
 	gopkg.in/yaml.v3 v3.0.1
 	helm.sh/helm/v4 v4.3.2
 	k8s.io/api v0.37.2

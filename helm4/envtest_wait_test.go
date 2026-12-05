@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -18,12 +19,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 )
 
 var (
 	deployGVR = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
-	crdGVR    = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 )
 
 const deployTemplate = `apiVersion: apps/v1
@@ -158,6 +159,11 @@ func TestEnvtestInstallWaitsUntilEveryChildIsReady(t *testing.T) {
 
 func makeCRD(t *testing.T, c *Client, group, kind, plural string) schema.GroupVersionResource {
 	t.Helper()
+	return makeCRDWith(t, c, group, kind, plural, false)
+}
+
+func makeCRDWith(t *testing.T, c *Client, group, kind, plural string, statusSubresource bool) schema.GroupVersionResource {
+	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
 		"metadata": map[string]any{"name": plural + "." + group},
@@ -170,11 +176,21 @@ func makeCRD(t *testing.T, c *Client, group, kind, plural string) schema.GroupVe
 			}},
 		},
 	}}
+	if statusSubresource {
+		v := crd.Object["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
+		v["subresources"] = map[string]any{"status": map[string]any{}}
+	}
+	return createCRD(t, c, crd, group, plural)
+}
+
+func createCRD(t *testing.T, c *Client, crd *unstructured.Unstructured, group, plural string) schema.GroupVersionResource {
+	t.Helper()
 	dc := dynamic.NewForConfigOrDie(c.rest)
 	if _, err := dc.Resource(crdGVR).Create(bg, crd, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		t.Fatal(err)
 	}
-	gvr := schema.GroupVersionResource{Group: group, Version: "v1", Resource: plural}
+	vers, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
+	gvr := schema.GroupVersionResource{Group: group, Version: vers[0].(map[string]any)["name"].(string), Resource: plural}
 	within(t, 30*time.Second, "the CRD to be served", func() bool {
 		_, err := dc.Resource(gvr).Namespace("default").List(bg, metav1.ListOptions{})
 		return err == nil
@@ -470,7 +486,7 @@ func TestEnvtestWatcherReadsAreWhatTheClusterMustGrant(t *testing.T) {
 		return map[string]string{
 			"d.yaml":  fmt.Sprintf(deployTemplate, "d-"+suffix, "d-"+suffix, "d-"+suffix),
 			"cm.yaml": cmTemplate("cm-"+suffix, map[string]string{"k": "v"}),
-			"w.yaml":  crTemplate("test.krateo.io", "Widget", "w-"+suffix, "True", "Available"),
+			"w.yaml":  crTemplate("test.krateo.io", "Widget", "w-"+suffix, "", ""),
 		}
 	}
 
@@ -499,6 +515,9 @@ func TestEnvtestWatcherReadsAreWhatTheClusterMustGrant(t *testing.T) {
 	for _, res := range []string{"apps/deployments", "/configmaps", "test.krateo.io/widgets"} {
 		requireWatched(t, "the status watcher", watched, res)
 	}
+	if !watched["get apiextensions.k8s.io/customresourcedefinitions"] {
+		t.Errorf("a Krateo CR with no status must make the reader read its CRD (get customresourcedefinitions); the watcher sent %v", sortedKeys(watched))
+	}
 	if !watched["list apps/replicasets"] {
 		t.Errorf("the Deployment reader did not list ReplicaSets; the watcher sent %v", sortedKeys(watched))
 	}
@@ -525,5 +544,96 @@ func requireWatched(t *testing.T, who string, calls map[string]bool, res string)
 	initial := calls["list "+res] || calls["watch[sendInitialEvents] "+res]
 	if !watch || !initial {
 		t.Errorf("%s did not read %s as an informer does (watch=%v initial state=%v); it sent %v", who, res, watch, initial, sortedKeys(calls))
+	}
+}
+
+// authnServiceAccountCRD is the REAL serviceaccounts.serviceaccount.authn.krateo.io CRD from the published
+// authn-crds chart 0.61.0 (helm pull oci://ghcr.io/krateo-platformops/charts/authn-crds --version 0.61.0, digest
+// sha256:647113298d99bcf9e3161532025f38689e83610ae3e07c132c58ffd8502fe5fc), unmodified. It has no status
+// subresource and no status schema: a controller-less config kind.
+func authnServiceAccountCRD(t *testing.T) *unstructured.Unstructured {
+	t.Helper()
+	data, err := os.ReadFile("testdata/authn-crds-0.61.0/serviceaccounts.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd unstructured.Unstructured
+	if err := utilyaml.Unmarshal(data, &crd.Object); err != nil {
+		t.Fatal(err)
+	}
+	return &crd
+}
+
+// TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject: the CRD decides which Krateo kinds can be
+// waited on. The real authn ServiceAccount (no status subresource) reads Current with an empty status, so an
+// install that renders one does not time out; a kind WITH a status subresource and an object that has not
+// been reconciled is not yet reported and times out until its controller writes a status. And a Ready that
+// predates the spec (observedGeneration < generation) is not ready.
+func TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject(t *testing.T) {
+	c, ns := newTestClient(t)
+	crd := authnServiceAccountCRD(t)
+	createCRD(t, c, crd, "serviceaccount.authn.krateo.io", "serviceaccounts")
+	versions, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
+	if _, has := versions[0].(map[string]any)["subresources"]; has {
+		t.Fatal("the authn CRD is expected to have no subresources")
+	}
+	compGVR := makeCRDWith(t, c, "composition.test.krateo.io", "Thing", "things", true)
+	makeCRD(t, c, "test.krateo.io", "Widget", "widgets")
+
+	install := func(rel, tmpl string, timeout time.Duration) (time.Duration, error) {
+		start := time.Now()
+		_, err := c.Install(bg, rel, testChart("c", "1.0.0", map[string]string{"cr.yaml": tmpl}), nil, opInstallWatcher(ns, timeout))
+		return time.Since(start), err
+	}
+
+	sa := "apiVersion: serviceaccount.authn.krateo.io/v1alpha1\nkind: ServiceAccount\nmetadata:\n  name: sa\nspec:\n  serviceAccountRef: {name: sa-x, namespace: ns-y}\n"
+	if took, err := install("sa", sa, 30*time.Second); err != nil || took > 20*time.Second {
+		t.Errorf("a controller-less authn ServiceAccount: err %v after %s, want ready at once", err, took)
+	}
+
+	thing := "apiVersion: composition.test.krateo.io/v1\nkind: Thing\nmetadata:\n  name: new\nspec: {}\n"
+	_, err := install("new", thing, 4*time.Second)
+	var we *WaitError
+	if !errors.As(err, &we) || !we.TimedOut || !strings.Contains(we.Error(), "not yet reported") {
+		t.Errorf("a new child whose CRD has a status subresource: err = %v, want a timed-out wait saying not yet reported", err)
+	}
+	// ... and is ready once its controller reports (played by the test).
+	done := make(chan error, 1)
+	go func() {
+		_, err := install("later", strings.Replace(thing, "name: new", "name: later", 1), time.Minute)
+		done <- err
+	}()
+	within(t, 30*time.Second, "the child to exist", func() bool {
+		_, err := dynamic.NewForConfigOrDie(c.rest).Resource(compGVR).Namespace(ns).Get(bg, "later", metav1.GetOptions{})
+		return err == nil
+	})
+	select {
+	case err := <-done:
+		t.Fatalf("returned (%v) before the child reported anything", err)
+	case <-time.After(2 * time.Second):
+	}
+	d := dynamic.NewForConfigOrDie(c.rest).Resource(compGVR).Namespace(ns)
+	u, _ := d.Get(bg, "later", metav1.GetOptions{})
+	u.Object["status"] = map[string]any{"observedGeneration": u.GetGeneration(), "conditions": []any{map[string]any{"type": "Ready", "status": "True", "reason": "Available", "lastTransitionTime": time.Now().UTC().Format(time.RFC3339)}}}
+	if _, err := d.UpdateStatus(bg, u, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("after the child reported: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the install did not return after the child reported")
+	}
+
+	// Stale: a Ready=True written for generation 0 of an object at generation 1.
+	stale := "apiVersion: test.krateo.io/v1\nkind: Widget\nmetadata:\n  name: stale\nspec: {}\nstatus:\n  observedGeneration: 0\n  conditions:\n  - {type: Ready, status: \"True\", reason: Available}\n"
+	if _, err := install("stale", stale, 4*time.Second); !errors.Is(err, ErrWaitTimedOut) || !strings.Contains(fmt.Sprint(err), "not yet observed") {
+		t.Errorf("a stale Ready: err = %v, want a timed-out wait saying the generation is not yet observed", err)
+	}
+	fresh := strings.Replace(strings.Replace(stale, "name: stale", "name: fresh", 1), "observedGeneration: 0", "observedGeneration: 1", 1)
+	if _, err := install("fresh", fresh, 30*time.Second); err != nil {
+		t.Errorf("a Ready for the current generation: %v", err)
 	}
 }

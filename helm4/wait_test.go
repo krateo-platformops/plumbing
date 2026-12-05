@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fluxcd/cli-utils/pkg/kstatus/status"
 	"github.com/krateo-platformops/plumbing/conditions"
-	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/kube"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -38,7 +43,7 @@ func ready(st, reason string) map[string]any {
 
 func verdict(t *testing.T, u *unstructured.Unstructured) status.Status {
 	t.Helper()
-	res, err := krateoStatus(u)
+	res, err := krateoStatus(u, func() (bool, error) { return false, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,37 +59,78 @@ func TestKrateoStatusReadyTrueIsCurrent(t *testing.T) {
 	}
 }
 
-// TestKrateoStatusTerminalFalseIsFailed: every reason the cdc's krateoEval maps to childFailed is
-// Failed here, with the status the cdc's arm needs: a Status=False-only reason is not terminal under
-// Unknown, and an any-status reason is.
+// TestKrateoStatusTerminalFalseIsFailed: every reason in plumbing's shared table is Failed here, with the
+// status the table says it needs: a Ready=False-only reason is not terminal under Unknown, an any-status
+// one is.
 func TestKrateoStatusTerminalFalseIsFailed(t *testing.T) {
-	if len(krateoFailedReasons) != 29 {
-		t.Fatalf("%d terminal reasons, want the 29 the cdc maps to childFailed at core-provider c1e32e00: update both together", len(krateoFailedReasons))
+	table := conditions.TerminalReadyReasons()
+	if len(table) == 0 {
+		t.Fatal("the shared table is empty: the loop below would test nothing")
 	}
-	for reason, needsFalse := range krateoFailedReasons {
-		if got := verdict(t, krateoCR(ready("False", reason))); got != status.FailedStatus {
-			t.Errorf("Ready=False/%s: %s, want Failed", reason, got)
+	for _, r := range table {
+		if got := verdict(t, krateoCR(ready("False", r.Reason))); got != status.FailedStatus {
+			t.Errorf("Ready=False/%s: %s, want Failed", r.Reason, got)
 		}
 		want := status.FailedStatus
-		if needsFalse {
+		if r.NeedsFalse {
 			want = status.InProgressStatus
 		}
-		if got := verdict(t, krateoCR(ready("Unknown", reason))); got != want {
-			t.Errorf("Ready=Unknown/%s: %s, want %s", reason, got, want)
+		if got := verdict(t, krateoCR(ready("Unknown", r.Reason))); got != want {
+			t.Errorf("Ready=Unknown/%s: %s, want %s", r.Reason, got, want)
 		}
 	}
 }
 
-// TestKrateoFailedReasonsMatchPlumbing pins the literals that the cdc takes from plumbing packages.
-func TestKrateoFailedReasonsMatchPlumbing(t *testing.T) {
-	for _, r := range []string{managementpolicy.ReasonCreateWithheld, managementpolicy.ReasonCreateNotDeclared} {
-		if _, ok := krateoFailedReasons[r]; !ok {
-			t.Errorf("plumbing's %q is not a terminal reason of the reader", r)
+// TestNoLocalCopyOfTheTerminalReasons is a source guard: helm4 reads plumbing's conditions table and holds
+// no table of its own, so the cdc rollup and the wait cannot disagree on whether a child failed. It fails
+// if a map or slice literal keyed or listing three or more of the table's reasons appears in non-test code.
+func TestNoLocalCopyOfTheTerminalReasons(t *testing.T) {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := map[string]bool{}
+	for _, r := range conditions.TerminalReadyReasons() {
+		reasons[r.Reason] = true
+	}
+	files := 0
+	for _, pkg := range pkgs {
+		for fname, f := range pkg.Files {
+			if strings.HasSuffix(fname, "_test.go") {
+				continue
+			}
+			files++
+			if n := reasonLiterals(f, reasons); n >= 3 {
+				t.Errorf("%s holds %d of the terminal reasons as string literals: read conditions.IsTerminalReadyReason instead of copying the table", fname, n)
+			}
 		}
 	}
-	if _, ok := krateoFailedReasons[conditions.ReasonTerminalByDesign]; ok {
-		t.Errorf("TerminalByDesign is healthy in the cdc and must not be a failed reason")
+	if files == 0 {
+		t.Fatal("the guard looked at no files")
 	}
+	// Control: the guard flags a file that carries a copy.
+	f, err := parser.ParseFile(token.NewFileSet(), "copy.go", `package p
+var m = map[string]bool{"CreateFailed": false, "UpdateFailed": false, "InstallFailing": true}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := reasonLiterals(f, reasons); n != 3 {
+		t.Fatalf("control: found %d reasons in a file that copies 3, want 3", n)
+	}
+}
+
+func reasonLiterals(f *ast.File, reasons map[string]bool) int {
+	n := 0
+	ast.Inspect(f, func(x ast.Node) bool {
+		if bl, ok := x.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+			if s, err := strconv.Unquote(bl.Value); err == nil && reasons[s] {
+				n++
+			}
+		}
+		return true
+	})
+	return n
 }
 
 // TestKrateoStatusTerminalByDesignIsCurrent: a child that declares resting at Ready=False as its end
@@ -249,5 +295,133 @@ func TestWaitErrorOf(t *testing.T) {
 	}
 	if waitErrorOf(errors.New("boom")) != nil || waitErrorOf(nil) != nil {
 		t.Error("an unrelated error must not become a WaitError")
+	}
+}
+
+func withGen(u *unstructured.Unstructured, gen, observed int64) *unstructured.Unstructured {
+	u.SetGeneration(gen)
+	if observed >= 0 {
+		_ = unstructured.SetNestedField(u.Object, observed, "status", "observedGeneration")
+	}
+	return u
+}
+
+// TestKrateoStatusStaleReadyIsInProgress: the generation check comes first. A Ready=True written for an
+// older spec (observedGeneration < generation) is InProgress, whatever Ready says, even a terminal
+// False; once the child observed the current generation Ready is read as before; with no
+// observedGeneration the freshness is unknown and Ready is read as it stands.
+func TestKrateoStatusStaleReadyIsInProgress(t *testing.T) {
+	stale := withGen(krateoCR(ready("True", "Available")), 3, 2)
+	if got := verdict(t, stale); got != status.InProgressStatus {
+		t.Errorf("Ready=True with observedGeneration 2 < generation 3: %s, want InProgress", got)
+	}
+	if got := verdict(t, withGen(krateoCR(ready("False", "CreateFailed")), 3, 2)); got != status.InProgressStatus {
+		t.Errorf("a terminal Ready written for an older generation: %s, want InProgress (it describes the old spec)", got)
+	}
+	if got := verdict(t, withGen(krateoCR(ready("True", "Available")), 3, 3)); got != status.CurrentStatus {
+		t.Errorf("Ready=True with observedGeneration == generation: %s, want Current", got)
+	}
+	if got := verdict(t, withGen(krateoCR(ready("False", "CreateFailed")), 3, 3)); got != status.FailedStatus {
+		t.Errorf("a terminal Ready for the current generation: %s, want Failed", got)
+	}
+	if got := verdict(t, withGen(krateoCR(ready("True", "Available")), 3, -1)); got != status.CurrentStatus {
+		t.Errorf("Ready=True with no observedGeneration (freshness unknown): %s, want Current", got)
+	}
+}
+
+// TestKrateoStatusNotYetReported: neither observedGeneration nor Ready. On a kind whose CRD has a status
+// subresource that is a child nobody reconciled yet (InProgress); on one without it, a config kind that
+// never reports (kstatus: Current). The subresource answer is NOT asked when the object already says
+// something, and an unanswerable question is not read as ready.
+func TestKrateoStatusNotYetReported(t *testing.T) {
+	asked := 0
+	with := func(sub bool, err error) func() (bool, error) {
+		return func() (bool, error) { asked++; return sub, err }
+	}
+	run := func(u *unstructured.Unstructured, f func() (bool, error)) status.Status {
+		res, e := krateoStatus(u, f)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return res.Status
+	}
+	if got := run(krateoCR(), with(true, nil)); got != status.InProgressStatus {
+		t.Errorf("no status, CRD has a status subresource: %s, want InProgress", got)
+	}
+	if got := run(krateoCR(), with(false, nil)); got != status.CurrentStatus {
+		t.Errorf("no status, CRD has no status subresource: %s, want Current", got)
+	}
+	if got := run(krateoCR(), with(false, errors.New("forbidden"))); got != status.InProgressStatus {
+		t.Errorf("CRD unreadable: %s, want InProgress, never Current", got)
+	}
+	if asked != 3 {
+		t.Fatalf("asked %d times, want 3", asked)
+	}
+	for name, u := range map[string]*unstructured.Unstructured{
+		"a Ready condition":     krateoCR(ready("True", "Available")),
+		"observedGeneration":    withGen(krateoCR(), 1, 1),
+		"a non-Ready condition": krateoCR(map[string]any{"type": "Synced", "status": "True"}),
+	} {
+		before := asked
+		_ = run(u, with(true, nil))
+		if name == "a non-Ready condition" {
+			if asked != before+1 {
+				t.Errorf("%s alone says nothing about Ready: the CRD must be asked", name)
+			}
+			continue
+		}
+		if asked != before {
+			t.Errorf("%s: the CRD was asked although the object already reports", name)
+		}
+	}
+}
+
+// TestKrateoReaderDecidesFromTheCRD: through the reader, the verdict follows the CRD's status
+// subresource, not the object: a config object that happens to carry some status is still a config kind
+// when its CRD has none, and a fresh object with an empty status is not yet reported when its CRD has one.
+// The CRD is read once per GroupVersionKind.
+func TestKrateoReaderDecidesFromTheCRD(t *testing.T) {
+	gv := schema.GroupVersion{Group: "x.krateo.io", Version: "v1"}
+	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{gv})
+	for _, k := range []string{"WithStatus", "NoStatus"} {
+		m.AddSpecific(gv.WithKind(k), gv.WithResource(strings.ToLower(k)+"s"), gv.WithResource(strings.ToLower(k)), meta.RESTScopeNamespace)
+	}
+	reads := map[string]int{}
+	r := newKrateoStatusReader(func() (meta.RESTMapper, error) { return m, nil }, nil)
+	r.crdFn = func(_ context.Context, name string) (*unstructured.Unstructured, error) {
+		reads[name]++
+		ver := map[string]any{"name": "v1"}
+		if name == "withstatuss.x.krateo.io" {
+			ver["subresources"] = map[string]any{"status": map[string]any{}}
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"versions": []any{ver}}}}, nil
+	}
+	obj := func(kind string, st map[string]any) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "x.krateo.io/v1", "kind": kind, "metadata": map[string]any{"name": "o", "namespace": "ns"}}}
+		if st != nil {
+			u.Object["status"] = st
+		}
+		return u
+	}
+	read := func(u *unstructured.Unstructured) status.Status {
+		rs, err := r.ReadStatusForObject(context.Background(), nil, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs.Status
+	}
+	for i := 0; i < 2; i++ {
+		if got := read(obj("WithStatus", map[string]any{})); got != status.InProgressStatus {
+			t.Errorf("empty status on a kind WITH a status subresource: %s, want InProgress", got)
+		}
+		if got := read(obj("NoStatus", map[string]any{"note": "a controller-less kind that happens to carry a status"})); got != status.CurrentStatus {
+			t.Errorf("a status on a kind WITHOUT a status subresource: %s, want Current", got)
+		}
+		if got := read(obj("NoStatus", nil)); got != status.CurrentStatus {
+			t.Errorf("no status on a kind WITHOUT a status subresource: %s, want Current", got)
+		}
+	}
+	if reads["withstatuss.x.krateo.io"] != 1 || reads["nostatuss.x.krateo.io"] != 1 {
+		t.Errorf("CRD reads %v, want one per kind (cached)", reads)
 	}
 }

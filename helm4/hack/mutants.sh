@@ -98,4 +98,10 @@ run hookonly-waiter-not-wrapped kube.go '	if err != nil || ws != kube.HookOnlySt
 run timeout-defaulted wait.go '	if d <= 0 {
 		return ErrTimeoutRequired
 	}' '' 'TestTimeoutIsMandatory' ""
+run stale-generation-check-dropped wait.go '	if hasOG && og < u.GetGeneration() {' '	if false && hasOG && og < u.GetGeneration() {' 'TestKrateoStatusStaleReadyIsInProgress|TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject' envtest
+run not-yet-reported-reads-current wait.go '		if sub {' '		if false {' 'TestKrateoStatusNotYetReported|TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject' envtest
+run subresource-decided-from-the-object wait.go 'func() (bool, error) { return r.hasStatusSubresource(ctx, u.GroupVersionKind()) }' 'func() (bool, error) { _, has, _ := unstructured.NestedMap(u.Object, "status"); return has, nil }' 'TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreJudgedByTheirCRDNotTheirObject' envtest
+run terminal-reasons-copied-locally wait.go 'func str(m map[string]any, k string) string {' 'var localCopy = []string{"CreateFailed", "UpdateFailed", "InstallFailing"}
+
+func str(m map[string]any, k string) string {' 'TestNoLocalCopyOfTheTerminalReasons' ""
 echo "mutant script exit: $bad"; exit $bad

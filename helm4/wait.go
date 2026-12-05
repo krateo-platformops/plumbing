@@ -14,13 +14,14 @@ import (
 	"github.com/fluxcd/cli-utils/pkg/kstatus/status"
 	"github.com/fluxcd/cli-utils/pkg/object"
 	"github.com/krateo-platformops/plumbing/conditions"
-	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"helm.sh/helm/v4/pkg/kube"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
@@ -70,14 +71,24 @@ func WithKrateoGroups(groups ...string) Option {
 }
 
 func (c *Client) krateoReader() engine.StatusReader {
-	return newKrateoStatusReader(func() (meta.RESTMapper, error) {
+	r := newKrateoStatusReader(func() (meta.RESTMapper, error) {
 		httpClient, err := rest.HTTPClientFor(c.rest)
 		if err != nil {
 			return nil, err
 		}
 		return apiutil.NewDynamicRESTMapper(c.rest, httpClient)
 	}, c.krateoGroups)
+	r.crdFn = func(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+		dc, err := dynamic.NewForConfig(c.rest)
+		if err != nil {
+			return nil, err
+		}
+		return dc.Resource(crdGVR).Get(ctx, name, metav1.GetOptions{})
+	}
+	return r
 }
+
+var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 
 // ---------------------------------------------------------------------------------------------------
 // Krateo CR status reader
@@ -87,39 +98,108 @@ func (c *Client) krateoReader() engine.StatusReader {
 // its own Ready condition and otherwise defers to kstatus (status.Compute), so only the Krateo
 // kinds change. It copies the verdict of the composition-dynamic-controller's child rollup,
 // krateoEval (core-provider go/composition-dynamic-controller/internal/composition/childhealth.go),
-// onto kstatus' vocabulary:
+// onto kstatus' vocabulary, after two checks the rollup does not need and a wait does:
 //
-//	cdc krateoEval                                      this reader (kstatus)
+//  1. status.observedGeneration present and < metadata.generation      InProgress ("generation N not yet observed"):
+//     whatever Ready says was written for an older spec. Read first, because an upgrade that changes a
+//     child's spec leaves the OLD Ready=True in place until the child's controller rewrites it.
+//  2. no observedGeneration AND no Ready condition, on a kind whose CRD has a   InProgress ("not yet reported"):
+//     status subresource                                                        a new child nobody has reconciled yet
+//     (the same object on a kind whose CRD has NO status subresource           falls through to kstatus (Current)
+//     is a controller-less config kind that never reports, e.g. authn's
+//     serviceaccount.authn.krateo.io)
+//
+// then, as the cdc's krateoEval:
+//
 //	Ready=True (any reason)                             Current (ready)
 //	Ready=False TerminalByDesign                        Current: the child declares resting not-Ready as its end state
-//	Ready=<not True> with a terminal reason (below)     Failed: Helm's wait stops waiting for it and reports it
+//	Ready=<not True> with a terminal reason             Failed: Helm's wait stops waiting for it and reports it
+//	                                                    (conditions.IsTerminalReadyReason, the one shared table)
 //	Ready present, any other reason or status           InProgress (kstatus' own verdict for Ready=False/Unknown)
-//	no Ready condition (or no conditions)               kstatus default (Current unless a generic rule says otherwise)
+//	no Ready condition (and check 2 not applicable)     kstatus default (Current unless a generic rule says otherwise)
 //
 // Without this reader kstatus reads Ready=False, whatever the reason, as InProgress
 // (cli-utils status.go checkReadyCondition), so a parent's upgrade would sit out the whole timeout on a
 // child composition that failed for good.
 //
-// Not copied: the cdc's "unevaluated" outcomes (Ready=True/AssumedUpToDate, ZeroEvidence, NotObserved,
-// ObserveFailed, no conditions). They are a rollup's honest "not assessable"; a wait has no such
-// bucket, so True stays Current and the rest stay InProgress / kstatus default as the table says.
+// THE CRD DECIDES, NEVER THE OBJECT, which kinds are controller-less: check 2 reads
+// spec.versions[].subresources.status of the object's own CRD (apiextensions.k8s.io customresourcedefinitions,
+// GET by name, name resolved through the REST mapper; cached per GroupVersionKind after the first success).
+// An object with an empty status says nothing about whether a controller will ever fill it. Needs
+// get on customresourcedefinitions.apiextensions.k8s.io. If the CRD cannot be read the child is InProgress
+// with the error in its message: a wait that cannot tell does not report a child ready.
 //
-// Known limit, shared with the cdc: a Ready=True left from before a spec change reads as ready until
-// the child's controller rewrites it, so an upgrade can return before a child composition finished
-// converging. The reader does not look at observedGeneration of the Ready condition (the cdc does not).
+// WHAT THE GENERATION CHECK PROVES, AND WHAT IT DOES NOT. It proves the child's controller SAW the new
+// spec and wrote a Ready after it, not that the child's own children converged. For a child composition
+// driven by the cdc that holds only as far as the cdc stamps observedGeneration next to a Ready computed
+// for THAT generation: its Observe pass can write the new generation beside a Ready derived before the
+// Update was applied (core-provider#826). The check is a floor, not a guarantee.
+//
+// Where observedGeneration is absent but a Ready condition exists the child's freshness is UNKNOWN and the
+// Ready is read as it stands (the cdc's own behaviour). Not copied: the cdc's "unevaluated" outcomes
+// (Ready=True/AssumedUpToDate, ZeroEvidence, NotObserved, ObserveFailed, no conditions): a wait has no
+// such bucket.
 type krateoStatusReader struct {
 	mapperFn func() (meta.RESTMapper, error)
+	crdFn    func(ctx context.Context, name string) (*unstructured.Unstructured, error)
 	groups   []string
 
 	once   sync.Once
 	mapper meta.RESTMapper
 	merr   error
+
+	mu       sync.Mutex
+	statusOK map[schema.GroupVersionKind]bool // has a status subresource; only successes are cached
 }
 
 var _ engine.StatusReader = (*krateoStatusReader)(nil)
 
 func newKrateoStatusReader(mapperFn func() (meta.RESTMapper, error), groups []string) *krateoStatusReader {
-	return &krateoStatusReader{mapperFn: mapperFn, groups: groups}
+	return &krateoStatusReader{mapperFn: mapperFn, groups: groups, statusOK: map[schema.GroupVersionKind]bool{}}
+}
+
+func (r *krateoStatusReader) getMapper() (meta.RESTMapper, error) {
+	r.once.Do(func() { r.mapper, r.merr = r.mapperFn() })
+	return r.mapper, r.merr
+}
+
+// hasStatusSubresource reads gvk's CRD (never the object) and reports whether that version declares a
+// status subresource.
+func (r *krateoStatusReader) hasStatusSubresource(ctx context.Context, gvk schema.GroupVersionKind) (bool, error) {
+	r.mu.Lock()
+	v, ok := r.statusOK[gvk]
+	r.mu.Unlock()
+	if ok {
+		return v, nil
+	}
+	if r.crdFn == nil {
+		return false, errors.New("no way to read the CRD")
+	}
+	m, err := r.getMapper()
+	if err != nil {
+		return false, err
+	}
+	mapping, err := m.RESTMapping(gvk.GroupKind(), gvk.Version)
+	if err != nil {
+		return false, fmt.Errorf("mapping %s: %w", gvk, err)
+	}
+	crd, err := r.crdFn(ctx, mapping.Resource.Resource+"."+gvk.Group)
+	if err != nil {
+		return false, fmt.Errorf("reading the CRD of %s: %w", gvk, err)
+	}
+	versions, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
+	for _, ver := range versions {
+		vm, _ := ver.(map[string]any)
+		if str(vm, "name") != gvk.Version {
+			continue
+		}
+		_, has, _ := unstructured.NestedMap(vm, "subresources", "status")
+		r.mu.Lock()
+		r.statusOK[gvk] = has
+		r.mu.Unlock()
+		return has, nil
+	}
+	return false, fmt.Errorf("the CRD of %s does not list the version", gvk)
 }
 
 // isKrateoGroup reports whether a group is judged as Krateo: krateo.io, a subdomain of it, or one of extra.
@@ -139,9 +219,9 @@ func (r *krateoStatusReader) Supports(gk schema.GroupKind) bool {
 	return isKrateoGroup(gk.Group, r.groups)
 }
 
-func (r *krateoStatusReader) ReadStatusForObject(_ context.Context, _ engine.ClusterReader, u *unstructured.Unstructured) (*event.ResourceStatus, error) {
+func (r *krateoStatusReader) ReadStatusForObject(ctx context.Context, _ engine.ClusterReader, u *unstructured.Unstructured) (*event.ResourceStatus, error) {
 	id := object.UnstructuredToObjMetadata(u)
-	res, err := krateoStatus(u)
+	res, err := krateoStatus(u, func() (bool, error) { return r.hasStatusSubresource(ctx, u.GroupVersionKind()) })
 	if err != nil {
 		return &event.ResourceStatus{Identifier: id, Status: status.UnknownStatus, Resource: u, Message: err.Error(), Error: err}, nil
 	}
@@ -149,11 +229,11 @@ func (r *krateoStatusReader) ReadStatusForObject(_ context.Context, _ engine.Clu
 }
 
 func (r *krateoStatusReader) ReadStatus(ctx context.Context, reader engine.ClusterReader, id object.ObjMetadata) (*event.ResourceStatus, error) {
-	r.once.Do(func() { r.mapper, r.merr = r.mapperFn() })
-	if r.merr != nil {
-		return &event.ResourceStatus{Identifier: id, Status: status.UnknownStatus, Error: r.merr}, nil
+	m, merr := r.getMapper()
+	if merr != nil {
+		return &event.ResourceStatus{Identifier: id, Status: status.UnknownStatus, Error: merr}, nil
 	}
-	mapping, err := r.mapper.RESTMapping(id.GroupKind)
+	mapping, err := m.RESTMapping(id.GroupKind)
 	if err == nil {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(mapping.GroupVersionKind)
@@ -170,48 +250,31 @@ func (r *krateoStatusReader) ReadStatus(ctx context.Context, reader engine.Clust
 	return &event.ResourceStatus{Identifier: id, Status: status.UnknownStatus, Error: err}, nil
 }
 
-// krateoFailedReasons are the Ready reasons under which the cdc's krateoEval returns childFailed, with
-// whether the verdict needs Status=False (the cdc's arm tests the status) or holds under any non-True
-// status. Copied from childhealth.go krateoEval at core-provider main c1e32e00; the literals that the cdc
-// takes from a package (unstructured-runtime condition.Reason*, plumbing managementpolicy) are spelled
-// out here and pinned by TestKrateoFailedReasonsMatchTheCDC against plumbing's constants where plumbing
-// has them.
-var krateoFailedReasons = map[string]bool{ // reason -> needs Status=False
-	// any non-True status
-	"Unavailable":                  false,
-	"CreateFailed":                 false,
-	"UpdateFailed":                 false,
-	"AuthorizationDenied":          false,
-	"DriftNotConverging":           false,
-	"CreateUnreachable":            false,
-	"NoCreateVerbDeclared":         false,
-	"NoIdentifierRecorded":         false,
-	"CreateOutcomeUnknown":         false,
-	"CreateOutcomeUnanswerable":    false,
-	"CreateOutcomeUnresolved":      false,
-	"DeletionWaitsOnCreateOutcome": false,
-	// Status=False only
-	"SchemaDefaultContradiction":             true,
-	"RemoteChartUnreachable":                 true,
-	"ValuesSchemaMissing":                    true,
-	"DerivedNameTooLong":                     true,
-	"TeardownAwaitingDecision":               true,
-	"ChartDigestMismatch":                    true,
-	"ChartVersionMismatch":                   true,
-	"HooksMayNotHaveRun":                     true,
-	"InstallFailing":                         true,
-	managementpolicy.ReasonCreateWithheld:    true,
-	"RecoveryWithheldByPolicy":               true,
-	managementpolicy.ReasonCreateNotDeclared: true,
-	"CreateRefusedPersistently":              true,
-	"SpecChangeNoUpdateVerb":                 true,
-	"SpecChangeOutsideCompareScope":          true,
-	"DispatchedButNotObserved":               true,
-	"CorrelationTokenMissing":                true,
+// observedGenerationOf returns status.observedGeneration, and whether the object carries one.
+func observedGenerationOf(u *unstructured.Unstructured) (int64, bool) {
+	v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "observedGeneration")
+	if !found {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case float64:
+		return int64(n), true
+	}
+	return 0, false
 }
 
-// krateoStatus is the pure function the reader runs: it needs no cluster, which is what the tests use.
-func krateoStatus(u *unstructured.Unstructured) (*status.Result, error) {
+// krateoStatus is the pure function the reader runs. statusSubresource says whether the object's CRD
+// declares a status subresource; it is called only when the object carries neither observedGeneration nor
+// a Ready condition, and what it answers is read from the CRD, never inferred from the object.
+func krateoStatus(u *unstructured.Unstructured, statusSubresource func() (bool, error)) (*status.Result, error) {
+	og, hasOG := observedGenerationOf(u)
+	if hasOG && og < u.GetGeneration() {
+		return &status.Result{Status: status.InProgressStatus, Message: fmt.Sprintf("generation %d not yet observed (observedGeneration %d)", u.GetGeneration(), og)}, nil
+	}
 	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	for _, c := range conds {
 		cm, ok := c.(map[string]any)
@@ -225,10 +288,19 @@ func krateoStatus(u *unstructured.Unstructured) (*status.Result, error) {
 		case st == "False" && reason == conditions.ReasonTerminalByDesign:
 			return &status.Result{Status: status.CurrentStatus, Message: "Ready=False/TerminalByDesign: resting by declaration"}, nil
 		}
-		if needsFalse, known := krateoFailedReasons[reason]; known && (!needsFalse || st == "False") {
+		if conditions.IsTerminalReadyReason(st, reason) {
 			return &status.Result{Status: status.FailedStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil
 		}
 		return &status.Result{Status: status.InProgressStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil
+	}
+	if !hasOG {
+		sub, err := statusSubresource()
+		if err != nil {
+			return &status.Result{Status: status.InProgressStatus, Message: "cannot tell whether this kind reports status: " + err.Error()}, nil
+		}
+		if sub {
+			return &status.Result{Status: status.InProgressStatus, Message: "not yet reported: no observedGeneration and no Ready condition"}, nil
+		}
 	}
 	return status.Compute(u)
 }
