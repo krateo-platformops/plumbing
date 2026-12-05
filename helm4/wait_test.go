@@ -157,11 +157,20 @@ func TestKrateoStatusDeliberateReasons(t *testing.T) {
 		{"False", "CreateOutcomeUnknown", status.InProgressStatus},
 		{"False", "CreateFailed", status.FailedStatus},
 		{"False", conditions.ReasonBlockedUntilSpecChange, status.FailedStatus},
+		// a paused object with a pending spec change writes Unknown (core-provider#836): deliberate. False is not.
+		// True is Current through the Ready=True rule, not the deliberate table.
+		{"Unknown", conditions.ReasonReconcilePaused, status.CurrentStatus},
+		{"Unknown", conditions.ReasonReconcileGracefullyPaused, status.CurrentStatus},
+		{"False", conditions.ReasonReconcilePaused, status.InProgressStatus},
+		{"True", conditions.ReasonReconcilePaused, status.CurrentStatus},
 	}
 	for _, c := range cases {
 		if got := verdict(t, krateoCR(ready(c.st, c.reason))); got != c.want {
 			t.Errorf("Ready=%s/%s: %s, want %s", c.st, c.reason, got, c.want)
 		}
+	}
+	if conditions.IsDeliberateReadyReason("True", conditions.ReasonReconcilePaused) {
+		t.Error("Ready=True/ReconcilePaused is in the deliberate table; it is Current through the True rule")
 	}
 	if len(conditions.DeliberateReadyReasons()) == 0 {
 		t.Fatal("the deliberate table is empty")

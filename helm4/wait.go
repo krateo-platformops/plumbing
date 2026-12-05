@@ -112,11 +112,15 @@ var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version:
 //
 //	Ready=True (any reason)                             Current (ready)
 //	a deliberate reason (conditions.IsDeliberateReadyReason:
-//	  TerminalByDesign/False, ZeroEvidence/Unknown)     Current: the child declares resting not-Ready as its end state
+//	  TerminalByDesign/False, ZeroEvidence/Unknown,
+//	  ReconcilePaused/Unknown,
+//	  ReconcileGracefullyPaused/Unknown)                Current: the child declares resting not-Ready as its end state
 //	Ready=<not True> with a terminal reason             Failed: Helm's wait stops waiting for it and reports it
 //	                                                    (conditions.IsTerminalReadyReason, the one shared table)
 //	Ready present, any other reason or status           InProgress (kstatus' own verdict for Ready=False/Unknown)
 //	no Ready condition (and check 2 not applicable)     kstatus default (Current unless a generic rule says otherwise)
+//
+// A paused object with a pending spec change rests deliberately (core-provider#836): it writes Unknown, not True.
 //
 // ZeroEvidence is what composition-dynamic-controller writes when none of a composition's children can be
 // assessed, and installer's readiness gate already accepts it as ready, so a Helm wait must not sit out its
