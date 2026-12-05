@@ -2,6 +2,7 @@ package getter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -58,6 +59,13 @@ func fetchSignedHTTP(ctx context.Context, opts GetOptions, chartURI string) (*si
 	o.URI = chartURI + ".prov"
 	prov, err := fetchBytes(ctx, o)
 	if err != nil {
+		// A .prov failure is a provenance failure only: it must not read as "chart not found" or "unauthorized".
+		var se *HTTPStatusError
+		if errors.As(err, &se) {
+			cp := *se
+			cp.provenance = true
+			err = &cp
+		}
 		return nil, fmt.Errorf("%w: fetching %s.prov: %w", ErrProvenance, path.Base(u.Path), err)
 	}
 	return &signedChart{chart: chart, prov: prov, fileName: path.Base(u.Path), resolvedURI: chartURI}, nil

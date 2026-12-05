@@ -25,6 +25,11 @@ var (
 	// name or for the requested version. Transient causes (5xx, 429, timeouts, DNS and connection
 	// errors) never match. The typed status errors stay available through errors.As
 	// (*HTTPStatusError, and *errcode.ErrorResponse from oras-go), and Error() text is unchanged.
+	//
+	// A provenance failure (a missing or forbidden .prov, over http or in an OCI manifest) classifies
+	// only as ErrProvenance, never as ErrChartNotFound or ErrUnauthorized: the chart is present and
+	// only its verification failed. The OCI provenance-layer fetch formats the oras error with %v
+	// into ErrProvenance, deliberately dropping its type for that reason.
 	ErrChartNotFound = errors.New("chart not found")
 
 	// ErrUnauthorized is matched with errors.Is when the registry or repository refused the caller's
@@ -75,6 +80,10 @@ type HTTPStatusError struct {
 	StatusCode int
 	// Status is the response's status line text, e.g. "503 Service Unavailable".
 	Status string
+
+	// provenance is set only by the .prov fetch: a missing or forbidden .prov is a provenance failure
+	// (ErrProvenance), never "chart not found" or "unauthorized", so Is matches neither sentinel.
+	provenance bool
 }
 
 func (e *HTTPStatusError) Error() string {
@@ -82,8 +91,12 @@ func (e *HTTPStatusError) Error() string {
 }
 
 // Is makes a 404 match ErrChartNotFound and a 401 or 403 match ErrUnauthorized; every other status
-// matches neither. errors.As to *HTTPStatusError is unaffected.
+// matches neither. A status from the .prov fetch matches neither either. errors.As to *HTTPStatusError is
+// unaffected.
 func (e *HTTPStatusError) Is(target error) bool {
+	if e.provenance {
+		return false
+	}
 	switch target {
 	case ErrChartNotFound:
 		return e.StatusCode == http.StatusNotFound

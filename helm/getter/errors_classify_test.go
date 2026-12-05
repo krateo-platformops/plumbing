@@ -2,6 +2,7 @@ package getter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
+	specs "github.com/opencontainers/image-spec/specs-go"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 )
@@ -211,5 +215,93 @@ func TestClassify_OCIThroughGetter(t *testing.T) {
 	_, _, err := NewOCIGetter().Get(context.Background(), GetOptions{URI: "oci://" + host + "/test/chart:1.0.0"})
 	if err == nil || classify(err) != (verdict{}) {
 		t.Errorf("connection error: %v", err)
+	}
+}
+
+// A .prov failure is a provenance failure only: the chart is present, only verification failed.
+func TestClassify_ProvFailureIsOnlyProvenance(t *testing.T) {
+	for _, code := range []int{404, 403, 401} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, ".prov") {
+					w.WriteHeader(code)
+					return
+				}
+				w.Write([]byte("fake-tgz-content"))
+			}))
+			defer srv.Close()
+			_, err := (&tgzGetter{}).getSigned(context.Background(), GetOptions{URI: srv.URL + "/c-1.0.0.tgz"})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !errors.Is(err, ErrProvenance) {
+				t.Errorf("not ErrProvenance: %v", err)
+			}
+			var se *HTTPStatusError
+			if !errors.As(err, &se) || se.StatusCode != code {
+				t.Errorf("errors.As *HTTPStatusError failed: %v", err)
+			} else if want := "failed to fetch " + srv.URL + "/c-1.0.0.tgz.prov : " + se.Status; se.Error() != want {
+				t.Errorf("Error() = %q, want %q", se.Error(), want)
+			}
+			if got := classify(err); got != (verdict{}) {
+				t.Errorf("classify = %+v, want neither", got)
+			}
+		})
+	}
+	// The same chart URL failing as the chart itself still classifies.
+	srv := statusServer(404)
+	defer srv.Close()
+	_, err := (&tgzGetter{}).getSigned(context.Background(), GetOptions{URI: srv.URL + "/c-1.0.0.tgz"})
+	if !errors.Is(err, ErrChartNotFound) || errors.Is(err, ErrProvenance) {
+		t.Errorf("chart 404 in getSigned: %v", err)
+	}
+}
+
+func TestClassify_OCIProvLayerFailureIsOnlyProvenance(t *testing.T) {
+	chart := []byte("chart-bytes")
+	prov := []byte("prov-bytes")
+	cd, pd := digest.FromBytes(chart), digest.FromBytes(prov)
+	m := ocispec.Manifest{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageManifest,
+		Config:    ocispec.Descriptor{MediaType: "application/vnd.cncf.helm.config.v1+json", Digest: digest.FromString("{}"), Size: 2},
+		Layers: []ocispec.Descriptor{
+			{MediaType: ChartLayerMediaType, Digest: cd, Size: int64(len(chart))},
+			{MediaType: ProvLayerMediaType, Digest: pd, Size: int64(len(prov))},
+		},
+	}
+	mj, _ := json.Marshal(m)
+	for _, code := range []int{404, 403} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v2/":
+				case strings.Contains(r.URL.Path, "/manifests/"):
+					w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+					w.Header().Set("Docker-Content-Digest", digest.FromBytes(mj).String())
+					w.Header().Set("Content-Length", fmt.Sprint(len(mj)))
+					if r.Method != http.MethodHead {
+						w.Write(mj)
+					}
+				case strings.HasSuffix(r.URL.Path, cd.String()):
+					w.Header().Set("Docker-Content-Digest", cd.String())
+					w.Write(chart)
+				default:
+					w.WriteHeader(code)
+				}
+			}))
+			defer srv.Close()
+			host := strings.TrimPrefix(srv.URL, "http://")
+			_, err := NewOCIGetter().(*ociGetter).getSigned(context.Background(), GetOptions{URI: "oci://" + host + "/test/chart:1.0.0"})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !errors.Is(err, ErrProvenance) {
+				t.Errorf("not ErrProvenance: %v", err)
+			}
+			if got := classify(err); got != (verdict{}) {
+				t.Errorf("classify = %+v, want neither: %v", got, err)
+			}
+		})
 	}
 }
