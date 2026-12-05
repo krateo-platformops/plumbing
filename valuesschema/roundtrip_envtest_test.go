@@ -5,13 +5,13 @@ package valuesschema
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path"
 	"reflect"
 	"sort"
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -41,9 +41,7 @@ import (
 
 func startRoundTripEnv(t *testing.T) (*rest.Config, func()) {
 	t.Helper()
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

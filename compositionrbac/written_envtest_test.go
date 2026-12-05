@@ -12,9 +12,9 @@ package compositionrbac
 
 import (
 	"context"
-	"os"
 	"testing"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,9 +24,7 @@ import (
 )
 
 func TestEnvtest_WrittenCountsOnlyRealWrites(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS unset")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

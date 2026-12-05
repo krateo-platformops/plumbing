@@ -23,6 +23,10 @@ type GetOptions struct {
 	Verify bool
 	// Keyring is the path to the keyring (public keys) Verify checks the signature against.
 	Keyring string
+	// Digest pins an OCI chart to a manifest digest (sha256:<64 hex>). When set the chart is fetched
+	// by that digest regardless of Version (never by tag), the manifest and the chart layer are
+	// verified against their digests, and a mismatch is ErrDigestMismatch. See WithDigest.
+	Digest string
 }
 
 type Option func(*GetOptions) error
@@ -93,6 +97,18 @@ func WithVerify(keyringPath string) Option {
 	return func(o *GetOptions) error {
 		o.Verify = true
 		o.Keyring = keyringPath
+		return nil
+	}
+}
+
+// WithDigest pins an OCI chart to the manifest digest d (sha256:<64 lowercase hex>). The chart is
+// fetched by digest, never by tag, whatever Version says; the manifest bytes must hash to d and the
+// chart layer to the layer descriptor in that manifest, or Get fails with ErrDigestMismatch. A
+// malformed d is ErrInvalidDigest, a uri that pins another digest is ErrDigestConflict, and a
+// non-OCI uri is ErrDigestUnsupported. The cache entry is keyed by d.
+func WithDigest(d string) Option {
+	return func(o *GetOptions) error {
+		o.Digest = d
 		return nil
 	}
 }

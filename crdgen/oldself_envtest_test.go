@@ -4,11 +4,11 @@ package crdgen
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,9 +24,7 @@ import (
 // refused, one that keeps them all is accepted (the control in every row), and the rule with
 // optionalOldSelf runs on create too, where a plain oldSelf rule doesn't.
 func TestEnvtest_OldSelfRulesAreEnforced(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

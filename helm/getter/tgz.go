@@ -14,6 +14,9 @@ var _ Getter = (*tgzGetter)(nil)
 type tgzGetter struct{}
 
 func (g *tgzGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, string, error) {
+	if err := checkDigestOption(opts); err != nil {
+		return nil, "", err
+	}
 	if !isTGZ(opts.URI) {
 		return nil, "", fmt.Errorf("%w: is not a valid tgz uri '%s'", ErrInvalidRepoRef, opts.URI)
 	}
@@ -30,6 +33,9 @@ func (g *tgzGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, string
 // --sign` lays them out. The provenance signs the chart under the URL's file name, which is the
 // name `helm pull --verify` saves it under.
 func (g *tgzGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChart, error) {
+	if err := checkDigestOption(opts); err != nil {
+		return nil, err
+	}
 	if !isTGZ(opts.URI) {
 		return nil, fmt.Errorf("%w: is not a valid tgz uri '%s'", ErrInvalidRepoRef, opts.URI)
 	}
