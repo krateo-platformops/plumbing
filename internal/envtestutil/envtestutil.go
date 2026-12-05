@@ -13,14 +13,13 @@ import (
 	"testing"
 )
 
-// RequireAssets fails t unless KUBEBUILDER_ASSETS names an existing directory.
+// RequireAssets fails t when KUBEBUILDER_ASSETS is empty.
+//
+// A non-empty path that does not hold an apiserver is not checked here: envtest's own Start fails
+// loudly on it in the caller, and that fails the test (the path is never opened by this package).
 func RequireAssets(t testing.TB) {
 	t.Helper()
-	a := os.Getenv("KUBEBUILDER_ASSETS")
-	if a == "" {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is empty: the envtest tests need a kube-apiserver and etcd (run via make test-envtest, which sets it), and a skip would read as a pass")
-	}
-	if st, err := os.Stat(a); err != nil || !st.IsDir() {
-		t.Fatalf("KUBEBUILDER_ASSETS=%q is not a directory: %v", a, err)
 	}
 }
