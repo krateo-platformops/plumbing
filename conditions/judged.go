@@ -17,6 +17,25 @@
 //   - a listed key a controller writes must be written before the stamping status write, and must not get
 //     a new value on every pass;
 //   - reader before writer: a key is added here before any writer treats it as verdict-relevant.
+//   - rule 2d, the stamp always describes the latest Ready DECISION. A pass "decides Ready" when it reaches
+//     a verdict with the annotations in view (Observe succeeded, paused, or a policy refusal) or changes
+//     Ready without such a verdict:
+//     . verdict reached (even if Ready is unchanged): stamp the digest of this pass's judged annotations;
+//     . Ready changed without a verdict (for example a Connect or Observe error): REMOVE
+//     status.observedAnnotationsDigest in the same write;
+//     . Ready re-sent byte-identical to the one the pass read, with nothing judged (a deferral, or a write
+//     that only changes another condition): leave the stored stamp. It still describes exactly that
+//     Ready, and clearing it would turn a guarded verdict into an unguarded one, a false green;
+//     . the outcome holds whatever the write mechanism: with a merge patch, removal is an explicit null;
+//     with a full status update, the in-memory object must never carry a Ready and a stamp from
+//     different decisions, so set or delete the field only in the function that sets Ready. Condition
+//     helpers stay stamp-blind;
+//     . a stamp older than the verdict (digest captured before a re-fetch, verdict computed after) is
+//     allowed and fails safe (stamp != live gives InProgress until the next pass). A stamp newer than
+//     the verdict never is;
+//     . why: writers with mixed paths (unstructured-runtime stamps its own pause and policy verdicts for
+//     every consumer) would otherwise leave an old stamp that never matches, and the helm4 wait hangs on
+//     a healthy object.
 //
 // Because listed keys are watched, a controller's own write of a listed key triggers one extra Observe that
 // sees stamp == live and changes nothing. That is bounded, since such values change once per transition;

@@ -9,6 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — conditions: judged-annotations rule 2d, the stamp always describes the latest Ready decision (docs only)**:
+  doc comment of `conditions/judged.go` gains the agreed writer rule 2d. A pass that reaches a verdict stamps the
+  digest of its judged annotations; a pass that changes Ready without a verdict (a Connect or Observe error) removes
+  `status.observedAnnotationsDigest` in the same write (explicit null in a merge patch; in a full status update, set
+  or delete it only in the function that sets Ready); a pass that re-sends a byte-identical Ready with nothing judged
+  leaves the stored stamp, since clearing it would turn a guarded verdict into an unguarded one. A stamp older than
+  the verdict fails safe, a newer one never is allowed. Why: writers with mixed paths would leave an old stamp that
+  never matches and the helm4 wait would hang on a healthy object. No code change, no behaviour change.
 - **2026-12-05 — conditions: `ManagementPolicyInvalid` and `DeletionPolicyInvalid` are terminal when Ready=False**:
   two rows added to the terminal Ready-reason table (29 to 31 rows; Ready=False-only rows 18 to 20). provider-runtime
   writes them as Ready=False when the `krateo.io/management-policy` or `krateo.io/deletion-policy` annotation does not
