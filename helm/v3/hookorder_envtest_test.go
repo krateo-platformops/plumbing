@@ -5,12 +5,12 @@ package helm
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -65,9 +65,7 @@ data:
 // GKE a Keystone credential's pre-upgrade Job ran three minutes after the workloads reading it had
 // restarted on the new config (openstack-as-a-service, nova 0.3.62 -> 0.3.64).
 func TestEnvtest_ReconcileRunsPreUpgradeHooksBeforeAChangedRenderIsApplied(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	base, err := env.Start()
 	if err != nil {

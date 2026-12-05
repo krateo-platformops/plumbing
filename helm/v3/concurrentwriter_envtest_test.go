@@ -6,12 +6,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -46,9 +46,7 @@ func (w *otherWriter) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestEnvtest_ReconcileDoesNotCountAnotherWritersFieldAsItsChange(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	base, err := env.Start()
 	if err != nil {

@@ -17,7 +17,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 )
 
 func boolp(b bool) *bool { return &b }
@@ -166,9 +166,7 @@ func waitEstablished(t *testing.T, ac apiextclient.Interface, name string) {
 // proposed fix (WithCRDInformer), logging the empirical outcome of each so the fix's necessity/location
 // is grounded in observed behavior, not assumption.
 func TestEnvtest_CRDExistsRender_PicksUpMidRunCRD(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

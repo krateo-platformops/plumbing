@@ -9,11 +9,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -82,9 +82,7 @@ func names(vs []helmconfig.ObjectVerdict) []string {
 // reports two deleted and the resource-policy: keep child KEPT, which, without the verdict, nobody
 // could tell from deleted. A control reads the kept object back: it is really still there.
 func TestEnvtest_InstallAndUninstallReportPerChildVerdicts(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

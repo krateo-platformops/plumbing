@@ -12,7 +12,6 @@ package eventrecorder
 
 import (
 	"context"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -84,9 +84,7 @@ func settle(t *testing.T, kube kubernetes.Interface, reason string, sink *logSin
 }
 
 func TestEnvtest_CreateStoresLongNotes_UncappedControlIsRefused(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS unset")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

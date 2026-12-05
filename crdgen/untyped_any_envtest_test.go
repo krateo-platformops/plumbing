@@ -4,11 +4,11 @@ package crdgen
 
 import (
 	"context"
-	"os"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,9 +24,7 @@ import (
 // object must read back intact and stay writable, and a list of strings, refused before, must now
 // be admitted. Unit validation proves new writes only; this proves the transition on a real server.
 func TestEnvtest_UntypedNodeFixUpgradesAnEstablishedCRD(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

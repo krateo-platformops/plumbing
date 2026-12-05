@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,9 +26,7 @@ import (
 // Control: the CRD crdgen v1.105.0 actually emitted for the same schema
 // (testdata/227-const-null-v1.105.0.yaml, generated once from that tag) admits any string.
 func TestEnvtest_ConstNullIsEnforced(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

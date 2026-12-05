@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/plumbing/crdgen"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,9 +34,7 @@ import (
 // store NO image, which proves the leaf default alone does not reach an omitted map and that the
 // first arm measures the stamp rather than something else.
 func TestEnvtest_InferredLeafDefaultReachesAnOmittedParent(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	r, err := Infer(os.DirFS("testdata"), "basic")
 	if err != nil {
 		t.Fatal(err)
@@ -137,9 +136,7 @@ func TestEnvtest_InferredLeafDefaultReachesAnOmittedParent(t *testing.T) {
 // stamp a parent that declares `required` (#45; authn: crdgen stays as it is). Asserted, so a change
 // to either rule shows up here.
 func TestEnvtest_OverlaidDefaultSatisfiesASubchartRequired(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	r, err := Infer(os.DirFS("testdata"), "required")
 	if err != nil {
 		t.Fatal(err)
