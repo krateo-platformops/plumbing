@@ -117,6 +117,9 @@ var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version:
 //	Ready present, any other reason or status           InProgress (kstatus' own verdict for Ready=False/Unknown)
 //	no Ready condition (and check 2 not applicable)     kstatus default (Current unless a generic rule says otherwise)
 //
+// Paused Deployments never reach this reader: Helm 4 skips them (pkg/kube/statuswait.go:187), so no rule for
+// them belongs here.
+//
 // Without this reader kstatus reads Ready=False, whatever the reason, as InProgress
 // (cli-utils status.go checkReadyCondition), so a parent's upgrade would sit out the whole timeout on a
 // child composition that failed for good.
