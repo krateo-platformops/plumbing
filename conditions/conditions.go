@@ -76,4 +76,19 @@ const (
 	// ReasonTerminalByDesign is the Ready=False reason by which a child declares its not-Ready
 	// state to be its healthy end state.
 	ReasonTerminalByDesign = "TerminalByDesign"
+
+	// ReasonBlockedUntilSpecChange is the Ready reason, with status False, for "this object is refused, and
+	// only a change to the object's OWN spec clears it". Retrying does not help, and nothing outside the
+	// object (credentials, policy, another resource) is expected to clear it. The condition's message
+	// must say what the person has to change.
+	//
+	// It is shared so that writers with this generic meaning spell it one way. Today those are
+	// oasgen-provider's RestDefinition "cannot render" refusal, alert-provider's "not evaluating until
+	// its spec is fixed", and git-provider's unreachable-target-commit with enableUpdate false
+	// (krateo-platformops/git-provider#38). Writers with a more specific permanent meaning keep their
+	// own specific reason. It is not the SpecChange* family (SpecChangeNoUpdateVerb,
+	// SpecChangeOutsideCompareScope), where a spec change already HAPPENED and is the problem, so the
+	// remedy may be to revert it; here a change is NEEDED. In the planned registry's terms it is
+	// clearsBy: spec, which classes as failed.
+	ReasonBlockedUntilSpecChange = "BlockedUntilSpecChange"
 )

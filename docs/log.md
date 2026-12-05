@@ -9,6 +9,13 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — conditions: `ReasonBlockedUntilSpecChange`, one Ready reason for "only a spec change clears this"**:
+  new exported constant `"BlockedUntilSpecChange"`: Ready=False, the object is refused and only a change to its own
+  spec clears it (the message says what to change). One spelling for three writers with this generic meaning
+  (oasgen-provider's RestDefinition "cannot render", alert-provider's "not evaluating until its spec is fixed",
+  git-provider's unreachable target commit with enableUpdate false, git-provider#38), decided with core-provider
+  while settling the Unavailable meaning. Added to `terminalReadyReasons` as a Ready=False-only row (30 rows, 18
+  needing False). Additive; writers with a more specific permanent reason keep it.
 - **2026-12-05 — helm4 P2.2: every action waits explicitly, with the status watcher and a Krateo CR reader
   (core-provider#734, D4)**: `Install` and `Upgrade` take `WaitStatusWatcher` (they return once every child is
   ready, or fail within `Timeout`); `Rollback`, `Recover` and the new `Uninstall` take `WaitHookOnly`. `Timeout` is

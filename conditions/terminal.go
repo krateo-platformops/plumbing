@@ -54,6 +54,8 @@ var terminalReadyReasons = []TerminalReason{
 	{"SpecChangeOutsideCompareScope", true},
 	{"DispatchedButNotObserved", true},
 	{"CorrelationTokenMissing", true},
+	// Not in the cdc's krateoEval: a shared writer reason (see ReasonBlockedUntilSpecChange).
+	{ReasonBlockedUntilSpecChange, true},
 }
 
 var terminalByReason = func() map[string]TerminalReason {
