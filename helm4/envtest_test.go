@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -434,5 +436,112 @@ spec:
 		if _, gerr := d.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}).Namespace(ns).Get(bg, "d", metav1.GetOptions{}); gerr == nil {
 			t.Errorf("%s: the Deployment was created", v)
 		}
+	}
+}
+
+// failPatchOnce wraps c's transport so the first PATCH to the named ConfigMap answers 500, and counts
+// the PATCHes it let through. No production seam: the failure is injected on the wire.
+type patchFault struct {
+	name    string
+	armed   bool
+	tripped int
+	passed  []string
+}
+
+func (f *patchFault) wrap(rt http.RoundTripper) http.RoundTripper {
+	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		// Only the conversions: a JSON patch. The applies are PATCHes too (application/apply-patch+yaml).
+		if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/configmaps/") && r.Header.Get("Content-Type") == "application/json-patch+json" {
+			name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			if f.armed && name == f.name {
+				f.tripped++
+				return &http.Response{StatusCode: 500, Status: "500 injected", Header: http.Header{"Content-Type": {"application/json"}},
+					Body:    io.NopCloser(strings.NewReader(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"injected failure","reason":"InternalError","code":500}`)),
+					Request: r}, nil
+			}
+			f.passed = append(f.passed, name)
+		}
+		return rt.RoundTrip(r)
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestEnvtestTakeoverIsResumable: a takeover that fails on a later child, after converting earlier
+// ones, writes no revision; running it again converges to the fully converted state, converting only
+// what was left, and a converted object yields no patch on the live cluster either.
+func TestEnvtestTakeoverIsResumable(t *testing.T) {
+	c, ns := newTestClient(t)
+	kvs := map[string]map[string]string{"a": {"k": "1"}, "b": {"k": "1"}, "c": {"k": "1"}}
+	csaInstall(t, c, ns, "r", "controller", cmChart("1.0.0", kvs))
+	for _, n := range []string{"a", "b", "c"} {
+		if !hasOp(getCM(t, c, ns, n), "controller", metav1.ManagedFieldsOperationUpdate) {
+			t.Fatalf("control: %s must start with a controller/Update entry", n)
+		}
+	}
+	// The last child in visit order is the one to fail, so the earlier ones have been converted.
+	f := &patchFault{name: "c", armed: true}
+	c.rest.Wrap(f.wrap)
+	next := cmChart("1.0.1", map[string]map[string]string{"a": {"k": "2"}, "b": {"k": "2"}, "c": {"k": "2"}})
+	cfg := TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller"}}
+
+	if _, err := c.Takeover(bg, "r", next, nil, cfg); err == nil || !strings.Contains(err.Error(), "converting the managedFields of ConfigMap \"c\"") {
+		t.Fatalf("Takeover = %v, want a failure converting c", err)
+	}
+	if f.tripped != 1 {
+		t.Fatalf("the injected failure fired %d times, want 1", f.tripped)
+	}
+	converted := map[string]bool{}
+	for _, n := range []string{"a", "b", "c"} {
+		converted[n] = !hasOp(getCM(t, c, ns, n), "controller", metav1.ManagedFieldsOperationUpdate)
+	}
+	if !converted["a"] || !converted["b"] || converted["c"] {
+		t.Fatalf("after the failure converted = %v, want a and b converted and c not (the premise of the test)", converted)
+	}
+	if r := lastRelease(t, c, ns, "r"); r.Version != 1 {
+		t.Errorf("the failed takeover wrote revision %d", r.Version)
+	}
+	if got := getCM(t, c, ns, "a").Object["data"].(map[string]any)["k"]; got != "1" {
+		t.Errorf("the failed takeover applied the new chart (a.data.k = %v)", got)
+	}
+
+	// Retry: the fault is spent.
+	f.armed, f.passed = false, nil
+	if _, err := c.Takeover(bg, "r", next, nil, cfg); err != nil {
+		t.Fatalf("the retry failed: %v", err)
+	}
+	for _, n := range []string{"a", "b", "c"} {
+		u := getCM(t, c, ns, n)
+		if hasOp(u, "controller", metav1.ManagedFieldsOperationUpdate) || !hasOp(u, testManager, metav1.ManagedFieldsOperationApply) {
+			t.Errorf("%s after the retry: %v, want no controller entry and an Apply entry of %s", n, managers(u), testManager)
+		}
+		if p, err := ConvertManagedFields(u, []string{"controller"}, testManager); err != nil || p != nil {
+			t.Errorf("%s: converting the converged object produced a patch: %q, %v", n, p, err)
+		}
+	}
+	if len(f.passed) != 1 || f.passed[0] != "c" {
+		t.Errorf("the retry converted %v, want only c (a and b were already converted)", f.passed)
+	}
+	assertServerSide(t, c, ns, "r", "a", 2)
+	assertServerSide(t, c, ns, "r", "c", 2)
+}
+
+// TestEnvtestConvertedObjectYieldsNoPatch: on the live cluster, after a takeover, converting again
+// changes nothing, for every child.
+func TestEnvtestConvertedObjectYieldsNoPatch(t *testing.T) {
+	c, ns := newTestClient(t)
+	csaInstall(t, c, ns, "r", "controller", cmChart("1.0.0", map[string]map[string]string{"a": {"k": "1"}}))
+	before := getCM(t, c, ns, "a")
+	if p, err := ConvertManagedFields(before, []string{"controller"}, testManager); err != nil || p == nil {
+		t.Fatalf("control: the unconverted object must yield a patch: %q, %v", p, err)
+	}
+	if _, err := c.Takeover(bg, "r", cmChart("1.0.1", map[string]map[string]string{"a": {"k": "1"}}), nil,
+		TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller"}}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ConvertManagedFields(getCM(t, c, ns, "a"), []string{"controller"}, testManager); err != nil || p != nil {
+		t.Errorf("a converted object yielded a patch: %q, %v", p, err)
 	}
 }

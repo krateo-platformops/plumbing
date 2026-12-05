@@ -32,6 +32,11 @@ run drift-omits-ownership-metadata drift.go '	if err := res.Visit(stampOwnership
 	}' '' 'TestEnvtestRepairDriftSendsTheFullManifest' envtest
 run takeover-skips-conversion managedfields.go '		patch, err := ConvertManagedFields(info.Object, o.SourceManagers, c.fieldManager)' '		patch, err := []byte(nil), error(nil)' 'TestEnvtestTakeoverConvertsBeforeTheFirstApply' envtest
 run convert-converts-everyone managedfields.go '	return csaupgrade.UpgradeManagedFieldsPatch(obj, src, target)' '	return csaupgrade.UpgradeManagedFieldsPatch(obj, sets.New("controller", "other"), target)' 'TestEnvtestTakeoverConvertsBeforeTheFirstApply' envtest
+run convert-not-idempotent managedfields.go '	return csaupgrade.UpgradeManagedFieldsPatch(obj, src, target)' '	p, err := csaupgrade.UpgradeManagedFieldsPatch(obj, src, target)
+	if p == nil && err == nil {
+		p = []byte(`[{"op":"test","path":"/metadata/name","value":"x"}]`)
+	}
+	return p, err' 'TestConvertManagedFieldsIsIdempotent|TestEnvtestConvertedObjectYieldsNoPatch|TestEnvtestTakeoverIsResumable' envtest
 run hooks-not-refused actions.go '	if len(hooks) == 0 {
 		return nil
 	}' '	if true {

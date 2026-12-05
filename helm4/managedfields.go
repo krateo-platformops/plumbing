@@ -73,6 +73,16 @@ type TakeoverConfig struct {
 //  3. the first server-side apply: an upgrade to ch with ServerSideApply set explicitly and the
 //     Client's force-conflicts.
 //
+// RESUMABLE, NOT ATOMIC. The conversions are one JSON patch per child, sent one after another, and the
+// apiserver offers no transaction across objects. A failure on child N leaves children 1..N-1
+// converted and the rest not, and writes no release revision and no apply: the release is exactly as
+// it was, except for those managedFields. Calling Takeover again is the recovery. It is safe because
+// ConvertManagedFields is idempotent: an already converted child yields no patch and is skipped, so
+// the retry converts only what is left and then applies. A caller must retry rather than treat the
+// failure as "nothing happened", and must not run another writer's takeover concurrently (each patch
+// carries the object's resourceVersion, so a concurrent write fails that child with 409 and the
+// retry picks it up).
+//
 // The conversion runs BEFORE the apply and is never skipped: without it the old manager's entries keep
 // owning fields the chart drops, and a field removed from a chart in a later version stays live
 // (P0.5 finding 1). Converting also means the apply prunes what only the old manager owned and the
