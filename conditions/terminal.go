@@ -56,6 +56,16 @@ var terminalReadyReasons = []TerminalReason{
 	{"SpecChangeOutsideCompareScope", true},
 	{"DispatchedButNotObserved", true},
 	{"CorrelationTokenMissing", true},
+	// Not in the cdc's krateoEval: written by provider-runtime as Ready=False when the krateo.io/management-policy
+	// (ManagementPolicyInvalid) or krateo.io/deletion-policy (DeletionPolicyInvalid) annotation does not parse. The
+	// controller refuses to act until a person fixes the annotation, so a wait is waiting for nothing. It clears by
+	// a metadata edit (no generation bump), so readers pair it with status.observedAnnotationsDigest
+	// (JudgedAnnotationsDigest). The bytes are managementpolicy.ReasonInvalid and
+	// managementpolicy.ReasonDeletionPolicyInvalid (pinned in terminal_test.go; they are literals here so the table
+	// stays one flat list). Decided 2026-12-05 (judged-annotations stamp; provider-runtime writes them only after
+	// this release).
+	{"ManagementPolicyInvalid", true},
+	{"DeletionPolicyInvalid", true},
 	// Not in the cdc's krateoEval: a shared writer reason (see ReasonBlockedUntilSpecChange).
 	{ReasonBlockedUntilSpecChange, true},
 }

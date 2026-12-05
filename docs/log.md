@@ -9,6 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — conditions: `ManagementPolicyInvalid` and `DeletionPolicyInvalid` are terminal when Ready=False**:
+  two rows added to the terminal Ready-reason table (29 to 31 rows; Ready=False-only rows 18 to 20). provider-runtime
+  writes them as Ready=False when the `krateo.io/management-policy` or `krateo.io/deletion-policy` annotation does not
+  parse; the controller refuses to act until a person fixes it, so a wait is waiting for nothing. They clear by a
+  metadata edit (no generation bump), so readers pair them with `status.observedAnnotationsDigest`
+  (`JudgedAnnotationsDigest`). The bytes already existed as `managementpolicy.ReasonInvalid` and
+  `ReasonDeletionPolicyInvalid`, so no constants were added; the test pins them. Reader before writer: provider-runtime
+  pins this release before writing the reasons.
 - **2026-12-05 — helm4: the wait reads InProgress while `status.observedAnnotationsDigest` differs from the live judged annotations (intended tag: helm4/v0.4.0)**:
   the reader half of the judged-annotations stamp. A new rule 2 in `krateoStatus`, right after the observedGeneration
   rule and before any Ready evaluation: a present stamp that differs from `conditions.JudgedAnnotationsDigest` of the
