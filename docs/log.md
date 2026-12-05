@@ -9,12 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
-- **2026-12-05 — conditions: `Unknown/ReconcilePaused` is a deliberate Ready reason (core-provider#836)**:
-  new `ReasonReconcilePaused` and a third row `{ReconcilePaused, Unknown}` in the deliberate table. A paused
-  composition with a spec change pending is written by composition-dynamic-controller as Ready=Unknown/ReconcilePaused
-  together with `status.observedGeneration` in the same write; it rests deliberately instead of timing out a Helm
-  wait. `True/ReconcilePaused` (paused, nothing pending) stays excluded, as for every True. helm4 picks it up
-  through `IsDeliberateReadyReason` with no code change.
+- **2026-12-05 — conditions: `Unknown/ReconcilePaused` and `Unknown/ReconcileGracefullyPaused` are deliberate Ready reasons (core-provider#836)**:
+  new `ReasonReconcilePaused` and `ReasonReconcileGracefullyPaused`, and two more rows in the deliberate table
+  (four in all). unstructured-runtime writes Ready=True/ReconcilePaused on every `krateo.io/paused` pass and
+  composition-dynamic-controller writes Ready=True/ReconcileGracefullyPaused for `krateo.io/gracefully-paused`;
+  both will write status Unknown instead, with `status.observedGeneration` in the same write, when a spec change is
+  pending (generation > observedGeneration). Such an object rests deliberately instead of timing out a Helm wait.
+  The True forms stay excluded by `IsDeliberateReadyReason`, as every True is. helm4 picks it up through
+  `IsDeliberateReadyReason` with no code change.
 - **2026-12-05 — helm4: deliberate Ready reasons are Current (`ZeroEvidence`), via conditions v1.126.0**:
   `helm4/wait.go` replaces the `TerminalByDesign` special case with `conditions.IsDeliberateReadyReason`, so
   `Ready=Unknown/ZeroEvidence` (written by the cdc when none of a composition's children can be assessed, already

@@ -26,6 +26,7 @@ var deliberateReadyReasons = []DeliberateReadyReason{
 	{ReasonTerminalByDesign, "False"},
 	{ReasonZeroEvidence, "Unknown"},
 	{ReasonReconcilePaused, "Unknown"},
+	{ReasonReconcileGracefullyPaused, "Unknown"},
 }
 
 // DeliberateReadyReasons returns a copy of the table, sorted by reason.
