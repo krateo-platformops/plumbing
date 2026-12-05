@@ -190,6 +190,11 @@ func (r *krateoStatusReader) reportsReadiness(ctx context.Context, gvk schema.Gr
 	}
 	crd, err := r.crdFn(ctx, mapping.Resource.Resource+"."+gvk.Group)
 	if err != nil {
+		if apierrors.IsForbidden(err) {
+			// Name the grant: without it every install rendering a kind with neither observedGeneration
+			// nor Ready reads InProgress until Timeout. Not cached: the next poll asks again.
+			return false, &missingRBACError{crd: mapping.Resource.Resource + "." + gvk.Group, kind: gvk.GroupKind().String(), err: err}
+		}
 		return false, fmt.Errorf("reading the CRD of %s: %w", gvk, err)
 	}
 	labelled := conditions.ReportsReadiness(crd.GetLabels())
@@ -198,6 +203,18 @@ func (r *krateoStatusReader) reportsReadiness(ctx context.Context, gvk schema.Gr
 	r.mu.Unlock()
 	return labelled, nil
 }
+
+// missingRBACError is a Forbidden read of a CRD, worded so the operator sees which grant to add.
+type missingRBACError struct {
+	crd, kind string
+	err       error
+}
+
+func (e *missingRBACError) Error() string {
+	return fmt.Sprintf("missing RBAC: get customresourcedefinitions.apiextensions.k8s.io/%s; required to tell whether %s reports readiness", e.crd, e.kind)
+}
+
+func (e *missingRBACError) Unwrap() error { return e.err }
 
 // isKrateoGroup reports whether a group is judged as Krateo: krateo.io, a subdomain of it, or one of extra.
 func isKrateoGroup(group string, extra []string) bool {
@@ -293,6 +310,10 @@ func krateoStatus(u *unstructured.Unstructured, reportsReadiness func() (bool, e
 	if !hasOG {
 		reports, err := reportsReadiness()
 		if err != nil {
+			var rbac *missingRBACError
+			if errors.As(err, &rbac) {
+				return &status.Result{Status: status.InProgressStatus, Message: rbac.Error()}, nil
+			}
 			return &status.Result{Status: status.InProgressStatus, Message: "cannot tell whether this kind reports readiness: " + err.Error()}, nil
 		}
 		if reports {

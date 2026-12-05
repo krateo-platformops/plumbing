@@ -16,6 +16,7 @@ import (
 	"github.com/krateo-platformops/plumbing/conditions"
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/kube"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -425,5 +426,43 @@ func TestKrateoReaderDecidesFromTheCRD(t *testing.T) {
 	}
 	if reads["withstatuss.x.krateo.io"] != 1 || reads["nostatuss.x.krateo.io"] != 1 {
 		t.Errorf("CRD reads %v, want one per kind (cached)", reads)
+	}
+}
+
+func TestKrateoReaderNamesTheGrantOnForbidden(t *testing.T) {
+	gv := schema.GroupVersion{Group: "x.krateo.io", Version: "v1"}
+	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{gv})
+	m.AddSpecific(gv.WithKind("Widget"), gv.WithResource("widgets"), gv.WithResource("widget"), meta.RESTScopeNamespace)
+	reads := 0
+	var crdErr error
+	r := newKrateoStatusReader(func() (meta.RESTMapper, error) { return m, nil }, nil)
+	r.crdFn = func(context.Context, string) (*unstructured.Unstructured, error) {
+		reads++
+		return nil, crdErr
+	}
+	u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "x.krateo.io/v1", "kind": "Widget", "metadata": map[string]any{"name": "o", "namespace": "ns"}}}
+	msg := func() string {
+		rs, err := r.ReadStatusForObject(context.Background(), nil, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rs.Status != status.InProgressStatus {
+			t.Fatalf("status %s, want InProgress", rs.Status)
+		}
+		return rs.Message
+	}
+	crdErr = apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"}, "widgets.x.krateo.io", errors.New("denied"))
+	want := "missing RBAC: get customresourcedefinitions.apiextensions.k8s.io/widgets.x.krateo.io; required to tell whether Widget.x.krateo.io reports readiness"
+	if got := msg(); got != want {
+		t.Errorf("Forbidden message %q, want %q", got, want)
+	}
+	msg()
+	if reads != 2 {
+		t.Errorf("CRD reads %d, want 2: an error is not cached, each poll asks again", reads)
+	}
+	crdErr = errors.New("boom")
+	got := msg()
+	if strings.Contains(got, "missing RBAC") || !strings.Contains(got, "cannot tell whether this kind reports readiness") || !strings.Contains(got, "boom") {
+		t.Errorf("other errors keep the generic text with the API error, got %q", got)
 	}
 }

@@ -110,6 +110,7 @@ run subresource-honoured-instead-of-the-label wait.go '	labelled := conditions.R
 		}
 		return false
 	}()' 'TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled' envtest
+run forbidden-crd-read-gets-the-generic-message wait.go '		if apierrors.IsForbidden(err) {' '		if false && apierrors.IsForbidden(err) {' 'TestKrateoReaderNamesTheGrantOnForbidden' ""
 run readiness-decided-from-the-object wait.go 'func() (bool, error) { return r.reportsReadiness(ctx, u.GroupVersionKind()) }' 'func() (bool, error) { _, has, _ := unstructured.NestedMap(u.Object, "status"); return has, nil }' 'TestKrateoReaderDecidesFromTheCRD|TestEnvtestKrateoKindsAreWaitedOnOnlyWhenTheirCRDIsLabelled' envtest
 run terminal-reasons-copied-locally wait.go 'func str(m map[string]any, k string) string {' 'var localCopy = []string{"CreateFailed", "UpdateFailed", "InstallFailing"}
 
