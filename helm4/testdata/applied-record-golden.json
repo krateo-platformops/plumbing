@@ -1,0 +1,170 @@
+[
+  {
+    "in": {
+      "name": "demo",
+      "version": 1,
+      "manifest": "",
+      "status": "deployed",
+      "labels": {}
+    },
+    "digest": "sha256-b11d061237d42c1988cf5feb90ab224b",
+    "marked": {
+      "plumbing.krateo.io/applied-manifest": "sha256-b11d061237d42c1988cf5feb90ab224b"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {},
+    "hasRecordInput": false,
+    "baselineInput": "",
+    "baselineKnownInput": true,
+    "baselineMarked": "",
+    "baselineKnownMarked": true
+  },
+  {
+    "in": {
+      "name": "demo",
+      "version": 3,
+      "manifest": "---\n# Source: c/templates/cm.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\ndata:\n  k: v\n",
+      "status": "deployed",
+      "labels": {
+        "name": "demo",
+        "owner": "helm",
+        "status": "deployed",
+        "version": "3"
+      }
+    },
+    "digest": "sha256-719acf51ec55efa369074a4087ed48e2",
+    "marked": {
+      "name": "demo",
+      "owner": "helm",
+      "plumbing.krateo.io/applied-manifest": "sha256-719acf51ec55efa369074a4087ed48e2",
+      "status": "deployed",
+      "version": "3"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {
+      "name": "demo",
+      "owner": "helm",
+      "status": "deployed",
+      "version": "3"
+    },
+    "hasRecordInput": false,
+    "baselineInput": "---\n# Source: c/templates/cm.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\ndata:\n  k: v\n",
+    "baselineKnownInput": true,
+    "baselineMarked": "---\n# Source: c/templates/cm.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\ndata:\n  k: v\n",
+    "baselineKnownMarked": true
+  },
+  {
+    "in": {
+      "name": "demo",
+      "version": 4,
+      "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n",
+      "status": "failed",
+      "labels": {
+        "owner": "helm"
+      }
+    },
+    "digest": "sha256-4210ab62f326108a7119d54737b2f4a5",
+    "marked": {
+      "owner": "helm",
+      "plumbing.krateo.io/applied-manifest": "sha256-4210ab62f326108a7119d54737b2f4a5"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {
+      "owner": "helm"
+    },
+    "hasRecordInput": false,
+    "baselineInput": "",
+    "baselineKnownInput": false,
+    "baselineMarked": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n",
+    "baselineKnownMarked": true
+  },
+  {
+    "in": {
+      "name": "composition-abc",
+      "version": 12,
+      "manifest": "kind: Secret\nstringData:\n  pw: \"päss\\u00e9 ☃\"\n",
+      "status": "failed",
+      "labels": {}
+    },
+    "digest": "sha256-7a31b60f507de448a5583a99fa30950e",
+    "marked": {
+      "plumbing.krateo.io/applied-manifest": "sha256-7a31b60f507de448a5583a99fa30950e"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {},
+    "hasRecordInput": false,
+    "baselineInput": "",
+    "baselineKnownInput": false,
+    "baselineMarked": "kind: Secret\nstringData:\n  pw: \"päss\\u00e9 ☃\"\n",
+    "baselineKnownMarked": true
+  },
+  {
+    "in": {
+      "name": "a",
+      "version": 100,
+      "manifest": "x\r\ny\r\n",
+      "status": "pending-upgrade",
+      "labels": {
+        "plumbing.krateo.io/applied-manifest": "sha256-00000000000000000000000000000000"
+      }
+    },
+    "digest": "sha256-583b21ca340ab09f44b74c32114d0dfd",
+    "marked": {
+      "plumbing.krateo.io/applied-manifest": "sha256-583b21ca340ab09f44b74c32114d0dfd"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {},
+    "hasRecordInput": false,
+    "baselineInput": "",
+    "baselineKnownInput": false,
+    "baselineMarked": "",
+    "baselineKnownMarked": false
+  },
+  {
+    "in": {
+      "name": "demo",
+      "version": 2,
+      "manifest": "m",
+      "status": "superseded",
+      "labels": {
+        "custom": "carried"
+      }
+    },
+    "digest": "sha256-7708c5cfbbb6e239719c8190506f715b",
+    "marked": {
+      "custom": "carried",
+      "plumbing.krateo.io/applied-manifest": "sha256-7708c5cfbbb6e239719c8190506f715b"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {
+      "custom": "carried"
+    },
+    "hasRecordInput": false,
+    "baselineInput": "",
+    "baselineKnownInput": false,
+    "baselineMarked": "",
+    "baselineKnownMarked": false
+  },
+  {
+    "in": {
+      "name": "demo",
+      "version": 7,
+      "manifest": "m",
+      "status": "failed",
+      "labels": {
+        "plumbing.krateo.io/applied-manifest": "sha256-1ae172af1b0b99d903066d4c25fd602d"
+      }
+    },
+    "digest": "sha256-1ae172af1b0b99d903066d4c25fd602d",
+    "marked": {
+      "plumbing.krateo.io/applied-manifest": "sha256-1ae172af1b0b99d903066d4c25fd602d"
+    },
+    "hasRecordMarked": true,
+    "unmarked": {},
+    "hasRecordInput": true,
+    "baselineInput": "m",
+    "baselineKnownInput": true,
+    "baselineMarked": "m",
+    "baselineKnownMarked": true
+  }
+]

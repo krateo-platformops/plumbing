@@ -1,0 +1,9 @@
+[
+  {"name": "demo", "version": 1, "manifest": "", "status": "deployed", "labels": {}},
+  {"name": "demo", "version": 3, "manifest": "---\n# Source: c/templates/cm.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\ndata:\n  k: v\n", "status": "deployed", "labels": {"name": "demo", "owner": "helm", "status": "deployed", "version": "3"}},
+  {"name": "demo", "version": 4, "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n", "status": "failed", "labels": {"owner": "helm"}},
+  {"name": "composition-abc", "version": 12, "manifest": "kind: Secret\nstringData:\n  pw: \"päss\\u00e9 ☃\"\n", "status": "failed", "labels": {}},
+  {"name": "a", "version": 100, "manifest": "x\r\ny\r\n", "status": "pending-upgrade", "labels": {"plumbing.krateo.io/applied-manifest": "sha256-00000000000000000000000000000000"}},
+  {"name": "demo", "version": 2, "manifest": "m", "status": "superseded", "labels": {"custom": "carried"}},
+  {"name": "demo", "version": 7, "manifest": "m", "status": "failed", "labels": {"plumbing.krateo.io/applied-manifest": "PLACEHOLDER-MATCHING-DIGEST"}}
+]

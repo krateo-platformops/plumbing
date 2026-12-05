@@ -81,6 +81,37 @@ jobs:
       - name: Functional cache-staleness tests (envtest)
         run: make test-envtest
 
+  helm4:
+    # helm4/ is a nested module (github.com/krateo-platformops/plumbing/helm4): `go test ./...` at the
+    # root does not descend into a directory with its own go.mod, so without this job a break in it
+    # (or a failing test) would leave every other check green. It runs the module's own commands
+    # explicitly. The toolchain pin is the nested go.mod's, not the root's.
+    name: helm4 (nested module)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: helm4/go.mod
+          cache: true
+          cache-dependency-path: helm4/go.sum
+
+      - name: Refuse a replace directive in helm4/go.mod
+        run: |
+          if grep -nE '^[[:space:]]*replace[[:space:](]' helm4/go.mod; then
+            echo "::error::helm4/go.mod carries a replace directive; a consumer ignores it, so it must not be committed (use an uncommitted go.work)"
+            exit 1
+          fi
+
+      - name: Build, vet and unit tests (race)
+        run: make helm4-check
+
+      - name: Real-apiserver tests (envtest)
+        run: make helm4-envtest
+
   integration:
     # The `integration` suite is the only end-to-end proof of the apply-if-changed no-churn
     # guarantees: the traceparent/tracestate neutralizations in Reconcile step 4.5, the Secret

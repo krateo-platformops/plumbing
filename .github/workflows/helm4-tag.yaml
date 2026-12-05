@@ -1,0 +1,30 @@
+# On a helm4/v* tag, proves a consumer module resolves plumbing/helm4 at exactly that tag with
+# GOPROXY=direct, and fails on a pseudo-version (helm4/hack/check-consumer-resolution.sh). It cannot
+# pass before the first tag exists, which is why it runs on the tag and not on pull requests.
+name: helm4-tag
+
+on:
+  push:
+    tags: ["helm4/v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "helm4 tag to check, e.g. helm4/v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  consumer-resolves-the-tag:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: helm4/go.mod
+          cache: false
+      - name: Resolve the tag from a consumer
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: helm4/hack/check-consumer-resolution.sh "$TAG"
