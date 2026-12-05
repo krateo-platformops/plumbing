@@ -67,8 +67,17 @@ helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fai
 
 .PHONY: test-envtest
 test-envtest: setup-envtest ## Run the envtest (real-apiserver) functional cache-staleness tests.
-	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
-		go test -tags envtest ./... -count=1
+	# FAIL-CLOSED, in two places. Here: an empty or missing assets directory from setup-envtest (a failed
+	# download, a changed output format) stops the target before any test runs. In the tests: every
+	# envtest test calls internal/envtestutil.RequireAssets, which t.Fatals instead of skipping, so a
+	# skipped package can no longer report `ok` for a run that executed no apiserver test.
+	@set -euo pipefail; \
+	assets="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	if [ -z "$$assets" ] || [ ! -d "$$assets" ]; then \
+		echo "setup-envtest returned no usable assets directory ('$$assets'): refusing to run tests that would skip" >&2; exit 1; \
+	fi; \
+	go run ./hack/check-envtest-gating.go; \
+	KUBEBUILDER_ASSETS="$$assets" go test -tags envtest ./... -count=1
 
 .PHONY: test-integration
 test-integration: ## Run the integration tests (real kind cluster) — helm reconcile no-churn + self-heal.

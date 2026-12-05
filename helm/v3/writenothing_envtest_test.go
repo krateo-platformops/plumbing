@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	"helm.sh/helm/v3/pkg/storage"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
@@ -79,9 +79,7 @@ type wnEnv struct {
 
 func newWNEnv(t *testing.T) *wnEnv {
 	t.Helper()
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

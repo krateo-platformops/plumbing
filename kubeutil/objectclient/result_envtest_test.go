@@ -4,9 +4,9 @@ package objectclient
 
 import (
 	"context"
-	"os"
 	"testing"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -30,9 +30,7 @@ func configMap(data string) *unstructured.Unstructured {
 // changes content is updated. Without the real apiserver this half is unprovable: the fake keeps
 // whatever resourceVersion it is sent.
 func TestEnvtest_ApplyTellsUnchangedFromUpdated(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {

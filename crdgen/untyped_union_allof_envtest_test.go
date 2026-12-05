@@ -4,10 +4,10 @@ package crdgen
 
 import (
 	"context"
-	"os"
 	"reflect"
 	"testing"
 
+	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,9 +23,7 @@ import (
 // The apiserver must accept the change, the stored object must read back intact and stay writable
 // (any value admits the objects the old schema admitted), and a string, refused before, is admitted.
 func TestEnvtest_UnionAndAllOfFixUpgradesAnEstablishedCRD(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
-	}
+	envtestutil.RequireAssets(t)
 	env := &envtest.Environment{}
 	cfg, err := env.Start()
 	if err != nil {
