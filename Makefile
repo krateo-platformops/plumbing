@@ -44,8 +44,20 @@ $(SETUP_ENVTEST): | $(LOCALBIN)
 
 .PHONY: test-envtest
 test-envtest: setup-envtest ## Run the envtest (real-apiserver) functional cache-staleness tests.
-	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
-		go test -tags envtest ./... -count=1
+	# FAIL-CLOSED. The envtest tests t.Skip when KUBEBUILDER_ASSETS is empty, and a skipped package
+	# reports `ok`, so an empty path from setup-envtest (a failed download, a changed output format)
+	# used to turn this target green without running one test. Refuse an empty or missing directory
+	# here, and refuse a run in which a test skipped for that reason.
+	@set -euo pipefail; \
+	assets="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	if [ -z "$$assets" ] || [ ! -d "$$assets" ]; then \
+		echo "setup-envtest returned no usable assets directory ('$$assets'): refusing to run tests that would skip" >&2; exit 1; \
+	fi; \
+	out="$$(mktemp)"; \
+	KUBEBUILDER_ASSETS="$$assets" go test -tags envtest ./... -count=1 -v 2>&1 | tee "$$out"; \
+	if grep -qE 'KUBEBUILDER_ASSETS (not set|unset)' "$$out"; then \
+		echo "an envtest test skipped because KUBEBUILDER_ASSETS was not set" >&2; exit 1; \
+	fi
 
 .PHONY: test-integration
 test-integration: ## Run the integration tests (real kind cluster) — helm reconcile no-churn + self-heal.
