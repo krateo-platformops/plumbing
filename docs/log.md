@@ -9,6 +9,13 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-05 — `conditions.LabelReportsReadiness` (`krateo.io/reports-readiness: "true"`) and `ReportsReadiness`:
+  the CRD label by which a kind's owner declares that its controller writes observedGeneration and/or Ready
+  (core-provider#734, plumbing#264 review)**: the Helm 4 wait reads an object with neither as in progress only when its
+  CRD carries the label, never from "the CRD has a status subresource" (84 of 263 `*.krateo.io` CRDs on krateo-057
+  declare one and have live objects without either field). core-provider stamps composition CRDs, oasgen-provider the
+  kinds its rest-dynamic-controller reconciles; configuration, widget and RESTAction kinds do not carry it.
+
 - **2026-12-05 — `conditions.TerminalReadyReasons` / `IsTerminalReadyReason`: one table of the Ready reasons
   that mean a Krateo child will not progress (core-provider#734, P2.2 review)**: the 29 reasons the
   composition-dynamic-controller's child rollup (`krateoEval`, core-provider main c1e32e00) maps to failed, each
