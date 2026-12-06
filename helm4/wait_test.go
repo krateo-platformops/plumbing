@@ -191,6 +191,38 @@ func TestKrateoStatusInProgress(t *testing.T) {
 	}
 }
 
+// TestKrateoStatusUnavailableWaits: Unavailable is transient (plumbing v1.132.0 dropped it from the terminal
+// table), so False/Unavailable and Unknown/Unavailable wait instead of failing fast, with the observed
+// generation current and no judged-annotations stamp.
+func TestKrateoStatusUnavailableWaits(t *testing.T) {
+	for _, st := range []string{"False", "Unknown"} {
+		u := krateoCR(ready(st, "Unavailable"))
+		u.Object["metadata"].(map[string]any)["generation"] = int64(3)
+		u.Object["status"].(map[string]any)["observedGeneration"] = int64(3)
+		if got := verdict(t, u); got != status.InProgressStatus {
+			t.Errorf("Ready=%s/Unavailable: %s, want InProgress", st, got)
+		}
+	}
+}
+
+// TestKrateoStatusPolicyInvalidIsFailed: ManagementPolicyInvalid and DeletionPolicyInvalid are terminal when
+// Ready is False (plumbing v1.130.0).
+func TestKrateoStatusPolicyInvalidIsFailed(t *testing.T) {
+	for _, reason := range []string{"ManagementPolicyInvalid", "DeletionPolicyInvalid"} {
+		if got := verdict(t, krateoCR(ready("False", reason))); got != status.FailedStatus {
+			t.Errorf("Ready=False/%s: %s, want Failed", reason, got)
+		}
+	}
+}
+
+// TestKrateoStatusNotObservedIsInProgress: Unknown/NotObserved (plumbing v1.131.0) is in neither table, so
+// the wait keeps waiting.
+func TestKrateoStatusNotObservedIsInProgress(t *testing.T) {
+	if got := verdict(t, krateoCR(ready("Unknown", conditions.ReasonNotObserved))); got != status.InProgressStatus {
+		t.Errorf("Ready=Unknown/NotObserved: %s, want InProgress", got)
+	}
+}
+
 // TestKrateoStatusFallsBackToKstatus: no Ready condition is kstatus' default (Current: a leaf CR that
 // never carries conditions, the cdc's #72), and a generic rule still applies (a deletion in progress).
 func TestKrateoStatusFallsBackToKstatus(t *testing.T) {
