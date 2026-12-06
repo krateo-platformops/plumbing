@@ -9,6 +9,11 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-06 — helm4 requires plumbing v1.132.0 (behaviour change: False/Unavailable waits)**:
+  helm4's require moves v1.129.0 to v1.132.0. BEHAVIOUR: a Krateo CR at Ready False/Unavailable (or Unknown/Unavailable)
+  now reads InProgress, so the wait runs to the timeout instead of failing fast. It also picks up the
+  ManagementPolicyInvalid and DeletionPolicyInvalid terminal rows (Failed when False, v1.130.0) and
+  `conditions.ReasonNotObserved` (Unknown/NotObserved stays InProgress, v1.131.0). Tests pin each.
 - **2026-12-06 — conditions: False/Unavailable is no longer terminal (behaviour change)**:
   `{"Unavailable", false}` leaves `terminalReadyReasons` (30 rows, 20 needing False, 10 any non-True status). It made
   False/Unavailable, and Unknown/Unavailable, terminal, but every writer defines Unavailable as transient:
