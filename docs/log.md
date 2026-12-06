@@ -9,6 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-06 — conditions: `ReasonNotObserved`, the shared "no current verdict" Ready reason**:
+  one exported constant, `"NotObserved"`, no table row. It is the Ready condition, status Unknown, a runtime writes when
+  it has no current verdict: Connect or Observe failed, or a runtime-owned Ready reason (`ReconcilePaused`,
+  `ReconcileGracefullyPaused`, `ManagementPolicyInvalid`, `DeletionPolicyInvalid`, `CreateWithheldByPolicy`) was
+  retracted because its cause is gone, so the next successful Observe must set Ready. provider-runtime already writes
+  it (`apis/common/v1` `NotObserved()`); unstructured-runtime adopts the same literal. Readers treat Unknown/NotObserved
+  as converging (helm4 reads it InProgress), so it is in neither the terminal nor the deliberate table, on purpose; the
+  test pins the bytes and both table answers. No behaviour change.
 - **2026-12-05 — conditions: judged-annotations rule 2d, the stamp always describes the latest Ready decision (docs only)**:
   doc comment of `conditions/judged.go` gains the agreed writer rule 2d. A pass that reaches a verdict stamps the
   digest of its judged annotations; a pass that changes Ready without a verdict (a Connect or Observe error) removes
