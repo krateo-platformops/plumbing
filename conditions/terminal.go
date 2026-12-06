@@ -30,6 +30,15 @@ type TerminalReason struct {
 // ServedVersionRefused); the composition controller documents it as "until the failing child, or the
 // observation, recovers". "Failed" in the rollup sense (red) is not "terminal" (will not clear without
 // outside action), and a wait that stops on a transient reason fails an install that would have recovered.
+//
+// DispatchedButNotObserved is deliberately ABSENT too, for the same reason. rest-dynamic-controller keeps
+// observing after the escalation (oasgen-provider go/rest-dynamic-controller/internal/controllers/dispatch.go,
+// observeDispatch, at main cf01a0ef: maxDispatchObserveMisses only picks the condition and does not stop the
+// checks), and a later pass that finds the correlation token sets Available with no edit. Its ready-reasons.json
+// lists the routes controller/outside/spec for it. A really stuck dispatch therefore runs to the wait's timeout
+// instead of failing at once. Core-provider's rollup reads a child at Ready=False/DispatchedButNotObserved as
+// failed (the parent reads Ready=False/Unavailable, naming the reason), and not as terminal: when the token later
+// appears, the child goes Available and the parent recovers on its next pass. plumbing#287.
 var terminalReadyReasons = []TerminalReason{
 	// Any status that is not True.
 	{"CreateFailed", false},
@@ -65,7 +74,6 @@ var terminalReadyReasons = []TerminalReason{
 	{"CreateRefusedPersistently", true},
 	{"SpecChangeNoUpdateVerb", true},
 	{"SpecChangeOutsideCompareScope", true},
-	{"DispatchedButNotObserved", true},
 	{"CorrelationTokenMissing", true},
 	// Written by core-provider's CompositionDefinition controller as Ready=False (core-provider#834), split out of
 	// Unavailable because each is permanent: ChartUnreadable (the chart cannot be read or parsed),

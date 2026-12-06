@@ -76,8 +76,8 @@ func TestTablesCountsAndDisjointness(t *testing.T) {
 		}
 		seen[r.Reason] = true
 	}
-	if len(doc.Terminal) != 36 || needs != 25 || len(doc.Terminal)-needs != 11 {
-		t.Fatalf("terminal rows = %d (needsFalse %d, any %d), want 36 (25, 11)", len(doc.Terminal), needs, len(doc.Terminal)-needs)
+	if len(doc.Terminal) != 35 || needs != 24 || len(doc.Terminal)-needs != 11 {
+		t.Fatalf("terminal rows = %d (needsFalse %d, any %d), want 35 (24, 11)", len(doc.Terminal), needs, len(doc.Terminal)-needs)
 	}
 	if len(doc.Deliberate) != 4 {
 		t.Fatalf("deliberate rows = %d, want 4", len(doc.Deliberate))
