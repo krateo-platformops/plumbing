@@ -99,6 +99,17 @@ const (
 	// deliberate resting state (done), not a failure and not converging.
 	ReasonReconcileGracefullyPaused = "ReconcileGracefullyPaused"
 
+	// ReasonNotObserved is the Ready condition, with status Unknown, a runtime writes when it has no
+	// current verdict about an object: Connect or Observe failed, or a runtime-owned Ready reason
+	// (ReconcilePaused, ReconcileGracefullyPaused, ManagementPolicyInvalid, DeletionPolicyInvalid,
+	// CreateWithheldByPolicy) was retracted because its cause is gone, so the controller's next
+	// successful Observe must set Ready.
+	//
+	// provider-runtime already writes it (apis/common/v1 NotObserved()); unstructured-runtime adopts the
+	// same literal. Readers treat Unknown/NotObserved as converging (helm4 reads it InProgress), so it
+	// is in neither the terminal table nor the deliberate table, on purpose.
+	ReasonNotObserved = "NotObserved"
+
 	// ReasonBlockedUntilSpecChange is the Ready reason, with status False, for "this object is refused, and
 	// only a change to the object's OWN spec clears it". Retrying does not help, and nothing outside the
 	// object (credentials, policy, another resource) is expected to clear it. The condition's message
