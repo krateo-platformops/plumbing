@@ -15,7 +15,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gentables:", err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile(conditions.TablesFile, b, 0o644); err != nil {
+	if err := os.WriteFile(conditions.TablesFile, b, 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "gentables:", err)
 		os.Exit(1)
 	}
