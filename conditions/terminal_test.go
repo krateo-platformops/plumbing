@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe35InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe36InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
 func TestTerminalReadyReasonsAreThe35InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 35 {
-		t.Fatalf("%d terminal reasons, want 35: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834)", len(all))
+	if len(all) != 36 {
+		t.Fatalf("%d terminal reasons, want 36: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -21,7 +21,7 @@ func TestTerminalReadyReasonsAreThe35InTheTable(t *testing.T) {
 		}
 	}
 	if needsFalse != 25 {
-		t.Errorf("%d reasons need Status=False, want 25 (10 hold under any non-True status)", needsFalse)
+		t.Errorf("%d reasons need Status=False, want 25 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -138,5 +138,22 @@ func TestCompositionDefinitionPermanentCausesAreTerminalOnlyWhenReadyFalse(t *te
 				t.Errorf("%s/%s must not be deliberate", status, r)
 			}
 		}
+	}
+}
+
+// ChildrenForbidden (core-provider#851) is written as Ready=Unknown: terminal under any non-True status.
+func TestChildrenForbiddenIsTerminalUnderAnyNonTrueStatus(t *testing.T) {
+	for _, status := range []string{"Unknown", "False"} {
+		if !conditions.IsTerminalReadyReason(status, "ChildrenForbidden") {
+			t.Errorf("%s/ChildrenForbidden must be terminal", status)
+		}
+	}
+	for _, status := range []string{"True", "False", "Unknown"} {
+		if conditions.IsDeliberateReadyReason(status, "ChildrenForbidden") {
+			t.Errorf("%s/ChildrenForbidden must not be deliberate", status)
+		}
+	}
+	if conditions.IsTerminalReadyReason("True", "ChildrenForbidden") {
+		t.Error("True/ChildrenForbidden must not be terminal")
 	}
 }

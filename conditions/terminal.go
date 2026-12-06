@@ -45,6 +45,10 @@ var terminalReadyReasons = []TerminalReason{
 	{"CreateOutcomeUnanswerable", false},
 	{"CreateOutcomeUnresolved", false},
 	{"DeletionWaitsOnCreateOutcome", false},
+	// ChildrenForbidden: the composition-dynamic-controller writes it as Ready=Unknown when its own ServiceAccount
+	// was refused a child read, a defect in the RBAC Krateo generates. A person or a core-provider fix resolves it;
+	// no later pass is expected to clear it. The owner classed it failed and terminal (core-provider#851).
+	{"ChildrenForbidden", false},
 	// Ready=False only.
 	{"SchemaDefaultContradiction", true},
 	{"RemoteChartUnreachable", true},
