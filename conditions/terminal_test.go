@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe30InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe36InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe30InTheTable(t *testing.T) {
+func TestTerminalReadyReasonsAreThe35InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 30 {
-		t.Fatalf("%d terminal reasons, want 30: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime)", len(all))
+	if len(all) != 36 {
+		t.Fatalf("%d terminal reasons, want 36: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -20,8 +20,8 @@ func TestTerminalReadyReasonsAreThe30InTheTable(t *testing.T) {
 			needsFalse++
 		}
 	}
-	if needsFalse != 20 {
-		t.Errorf("%d reasons need Status=False, want 20 (10 hold under any non-True status)", needsFalse)
+	if needsFalse != 25 {
+		t.Errorf("%d reasons need Status=False, want 25 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -118,5 +118,42 @@ func TestPolicyInvalidReasonsAreTerminalOnlyWhenReadyFalse(t *testing.T) {
 				t.Errorf("%s/%s must not be terminal", status, c.got)
 			}
 		}
+	}
+}
+
+// The five permanent CompositionDefinition causes (core-provider#834) are terminal only under Ready=False,
+// and are not deliberate.
+func TestCompositionDefinitionPermanentCausesAreTerminalOnlyWhenReadyFalse(t *testing.T) {
+	for _, r := range []string{"ChartUnreadable", "ScaledToZeroUndeclared", "ControllerRolloutFailed", "ControllerNotRunning", "ServedVersionRefused"} {
+		if !conditions.IsTerminalReadyReason("False", r) {
+			t.Errorf("False/%s must be terminal", r)
+		}
+		for _, status := range []string{"True", "Unknown"} {
+			if conditions.IsTerminalReadyReason(status, r) {
+				t.Errorf("%s/%s must not be terminal", status, r)
+			}
+		}
+		for _, status := range []string{"True", "False", "Unknown"} {
+			if conditions.IsDeliberateReadyReason(status, r) {
+				t.Errorf("%s/%s must not be deliberate", status, r)
+			}
+		}
+	}
+}
+
+// ChildrenForbidden (core-provider#851) is written as Ready=Unknown: terminal under any non-True status.
+func TestChildrenForbiddenIsTerminalUnderAnyNonTrueStatus(t *testing.T) {
+	for _, status := range []string{"Unknown", "False"} {
+		if !conditions.IsTerminalReadyReason(status, "ChildrenForbidden") {
+			t.Errorf("%s/ChildrenForbidden must be terminal", status)
+		}
+	}
+	for _, status := range []string{"True", "False", "Unknown"} {
+		if conditions.IsDeliberateReadyReason(status, "ChildrenForbidden") {
+			t.Errorf("%s/ChildrenForbidden must not be deliberate", status)
+		}
+	}
+	if conditions.IsTerminalReadyReason("True", "ChildrenForbidden") {
+		t.Error("True/ChildrenForbidden must not be terminal")
 	}
 }

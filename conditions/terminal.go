@@ -45,6 +45,10 @@ var terminalReadyReasons = []TerminalReason{
 	{"CreateOutcomeUnanswerable", false},
 	{"CreateOutcomeUnresolved", false},
 	{"DeletionWaitsOnCreateOutcome", false},
+	// ChildrenForbidden: the composition-dynamic-controller writes it as Ready=Unknown when its own ServiceAccount
+	// was refused a child read, a defect in the RBAC Krateo generates. A person or a core-provider fix resolves it;
+	// no later pass is expected to clear it. The owner classed it failed and terminal (core-provider#851).
+	{"ChildrenForbidden", false},
 	// Ready=False only.
 	{"SchemaDefaultContradiction", true},
 	{"RemoteChartUnreachable", true},
@@ -63,6 +67,17 @@ var terminalReadyReasons = []TerminalReason{
 	{"SpecChangeOutsideCompareScope", true},
 	{"DispatchedButNotObserved", true},
 	{"CorrelationTokenMissing", true},
+	// Written by core-provider's CompositionDefinition controller as Ready=False (core-provider#834), split out of
+	// Unavailable because each is permanent: ChartUnreadable (the chart cannot be read or parsed),
+	// ScaledToZeroUndeclared (scaled to zero without a declaration), ControllerRolloutFailed (the composition
+	// controller's rollout failed), ControllerNotRunning (its controller is not running and will not start) and
+	// ServedVersionRefused (the served version is refused). Core-provider's table has them as verdict "failed",
+	// clearance "indefinite". Literals, like the other rows: only reasons shared by several writers are constants.
+	{"ChartUnreadable", true},
+	{"ScaledToZeroUndeclared", true},
+	{"ControllerRolloutFailed", true},
+	{"ControllerNotRunning", true},
+	{"ServedVersionRefused", true},
 	// Not in the cdc's krateoEval: written by provider-runtime as Ready=False when the krateo.io/management-policy
 	// (ManagementPolicyInvalid) or krateo.io/deletion-policy (DeletionPolicyInvalid) annotation does not parse. The
 	// controller refuses to act until a person fixes the annotation, so a wait is waiting for nothing. It clears by
