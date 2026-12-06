@@ -9,6 +9,15 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-06 — conditions: False/Unavailable is no longer terminal (behaviour change)**:
+  `{"Unavailable", false}` leaves `terminalReadyReasons` (30 rows, 20 needing False, 10 any non-True status). It made
+  False/Unavailable, and Unknown/Unavailable, terminal, but every writer defines Unavailable as transient:
+  unstructured-runtime, provider-runtime and rest-dynamic-controller ship `ready-reasons.json` rows with clearsBy
+  "controller", core-provider's CD controller moved its permanent causes to their own reasons (core-provider#834), and
+  the composition controller documents it as "until the failing child, or the observation, recovers". "Failed" in
+  the rollup sense (red) is not "terminal" (clears only with outside action). BEHAVIOUR: helm4's wait and any
+  `IsTerminalReadyReason` caller now WAIT on False/Unavailable instead of failing fast, up to their timeout (the safe
+  direction). helm4 untouched (own module; it picks this up on its next require bump). plumbing#278.
 - **2026-12-06 — conditions: `ReasonNotObserved`, the shared "no current verdict" Ready reason**:
   one exported constant, `"NotObserved"`, no table row. It is the Ready condition, status Unknown, a runtime writes when
   it has no current verdict: Connect or Observe failed, or a runtime-owned Ready reason (`ReconcilePaused`,

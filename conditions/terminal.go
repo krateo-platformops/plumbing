@@ -22,9 +22,16 @@ type TerminalReason struct {
 }
 
 // terminalReadyReasons is the table. Order is the cdc's krateoEval order, for diffing against it.
+//
+// Unavailable is deliberately ABSENT, although krateoEval maps it to childFailed. Every writer defines it as
+// transient: unstructured-runtime, provider-runtime and rest-dynamic-controller ship ready-reasons.json rows
+// with clearsBy "controller"; core-provider's CD controller moved its permanent causes to their own reasons
+// (core-provider#834: ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ControllerNotRunning,
+// ServedVersionRefused); the composition controller documents it as "until the failing child, or the
+// observation, recovers". "Failed" in the rollup sense (red) is not "terminal" (will not clear without
+// outside action), and a wait that stops on a transient reason fails an install that would have recovered.
 var terminalReadyReasons = []TerminalReason{
 	// Any status that is not True.
-	{"Unavailable", false},
 	{"CreateFailed", false},
 	{"UpdateFailed", false},
 	{"AuthorizationDenied", false},

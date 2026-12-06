@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe31InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe30InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe31InTheTable(t *testing.T) {
+func TestTerminalReadyReasonsAreThe30InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 31 {
-		t.Fatalf("%d terminal reasons, want 31: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime)", len(all))
+	if len(all) != 30 {
+		t.Fatalf("%d terminal reasons, want 30: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -21,7 +21,7 @@ func TestTerminalReadyReasonsAreThe31InTheTable(t *testing.T) {
 		}
 	}
 	if needsFalse != 20 {
-		t.Errorf("%d reasons need Status=False, want 20 (11 hold under any non-True status)", needsFalse)
+		t.Errorf("%d reasons need Status=False, want 20 (10 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -43,6 +43,19 @@ func TestIsTerminalReadyReason(t *testing.T) {
 	for _, reason := range []string{conditions.ReasonTerminalByDesign, "Creating", "Available", "", "createfailed"} {
 		if conditions.IsTerminalReadyReason("False", reason) {
 			t.Errorf("False/%q must not be terminal", reason)
+		}
+	}
+}
+
+// TestUnavailableIsConverging: Unavailable is transient for every writer, so under any status it is neither
+// terminal (a wait keeps waiting) nor deliberate.
+func TestUnavailableIsConverging(t *testing.T) {
+	for _, status := range []string{"False", "Unknown"} {
+		if conditions.IsTerminalReadyReason(status, "Unavailable") {
+			t.Errorf("%s/Unavailable must not be terminal: it is transient", status)
+		}
+		if conditions.IsDeliberateReadyReason(status, "Unavailable") {
+			t.Errorf("%s/Unavailable must not be deliberate", status)
 		}
 	}
 }
