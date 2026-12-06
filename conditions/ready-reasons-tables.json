@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "module": "github.com/krateo-platformops/plumbing",
+    "package": "conditions"
+  },
+  "tablesDigest": "sha256:3df7e6cf2f2cf036ed3fdca51d731684e7745af083047baac30b4a839e1f4abc",
+  "terminal": [
+    {
+      "reason": "AuthorizationDenied",
+      "needsFalse": false
+    },
+    {
+      "reason": "BlockedUntilSpecChange",
+      "needsFalse": true
+    },
+    {
+      "reason": "ChartDigestMismatch",
+      "needsFalse": true
+    },
+    {
+      "reason": "ChartVersionMismatch",
+      "needsFalse": true
+    },
+    {
+      "reason": "CorrelationTokenMissing",
+      "needsFalse": true
+    },
+    {
+      "reason": "CreateFailed",
+      "needsFalse": false
+    },
+    {
+      "reason": "CreateNotDeclared",
+      "needsFalse": true
+    },
+    {
+      "reason": "CreateOutcomeUnanswerable",
+      "needsFalse": false
+    },
+    {
+      "reason": "CreateOutcomeUnresolved",
+      "needsFalse": false
+    },
+    {
+      "reason": "CreateRefusedPersistently",
+      "needsFalse": true
+    },
+    {
+      "reason": "CreateUnreachable",
+      "needsFalse": false
+    },
+    {
+      "reason": "CreateWithheldByPolicy",
+      "needsFalse": true
+    },
+    {
+      "reason": "DeletionPolicyInvalid",
+      "needsFalse": true
+    },
+    {
+      "reason": "DeletionWaitsOnCreateOutcome",
+      "needsFalse": false
+    },
+    {
+      "reason": "DerivedNameTooLong",
+      "needsFalse": true
+    },
+    {
+      "reason": "DispatchedButNotObserved",
+      "needsFalse": true
+    },
+    {
+      "reason": "DriftNotConverging",
+      "needsFalse": false
+    },
+    {
+      "reason": "HooksMayNotHaveRun",
+      "needsFalse": true
+    },
+    {
+      "reason": "InstallFailing",
+      "needsFalse": true
+    },
+    {
+      "reason": "ManagementPolicyInvalid",
+      "needsFalse": true
+    },
+    {
+      "reason": "NoCreateVerbDeclared",
+      "needsFalse": false
+    },
+    {
+      "reason": "NoIdentifierRecorded",
+      "needsFalse": false
+    },
+    {
+      "reason": "RecoveryWithheldByPolicy",
+      "needsFalse": true
+    },
+    {
+      "reason": "RemoteChartUnreachable",
+      "needsFalse": true
+    },
+    {
+      "reason": "SchemaDefaultContradiction",
+      "needsFalse": true
+    },
+    {
+      "reason": "SpecChangeNoUpdateVerb",
+      "needsFalse": true
+    },
+    {
+      "reason": "SpecChangeOutsideCompareScope",
+      "needsFalse": true
+    },
+    {
+      "reason": "TeardownAwaitingDecision",
+      "needsFalse": true
+    },
+    {
+      "reason": "UpdateFailed",
+      "needsFalse": false
+    },
+    {
+      "reason": "ValuesSchemaMissing",
+      "needsFalse": true
+    }
+  ],
+  "deliberate": [
+    {
+      "reason": "ReconcileGracefullyPaused",
+      "status": "Unknown"
+    },
+    {
+      "reason": "ReconcilePaused",
+      "status": "Unknown"
+    },
+    {
+      "reason": "TerminalByDesign",
+      "status": "False"
+    },
+    {
+      "reason": "ZeroEvidence",
+      "status": "Unknown"
+    }
+  ]
+}
