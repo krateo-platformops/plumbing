@@ -246,6 +246,22 @@ func TestKrateoStatusUnavailableStillWaitsAtFalse(t *testing.T) {
 	}
 }
 
+// TestKrateoStatusDispatchedButNotObservedStillWaits: plumbing v1.135.0 removed DispatchedButNotObserved
+// from the terminal table (plumbing#287, #288). rest-dynamic-controller keeps observing after it escalates
+// and clears the reason with no edit when the correlation token appears, so the wait keeps waiting.
+func TestKrateoStatusDispatchedButNotObservedStillWaits(t *testing.T) {
+	u := krateoCR(ready("False", "DispatchedButNotObserved"))
+	u.Object["metadata"].(map[string]any)["generation"] = int64(3)
+	u.Object["status"].(map[string]any)["observedGeneration"] = int64(3)
+	got := verdict(t, u)
+	if got == status.FailedStatus {
+		t.Errorf("Ready=False/DispatchedButNotObserved: %s, want not Failed (plumbing#287: the controller keeps observing and clears the reason itself)", got)
+	}
+	if got != status.InProgressStatus {
+		t.Errorf("Ready=False/DispatchedButNotObserved: %s, want InProgress (plumbing#287)", got)
+	}
+}
+
 // TestKrateoStatusNotObservedIsInProgress: Unknown/NotObserved (plumbing v1.131.0) is in neither table, so
 // the wait keeps waiting.
 func TestKrateoStatusNotObservedIsInProgress(t *testing.T) {
