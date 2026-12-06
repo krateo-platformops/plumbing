@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-06 — conditions: DispatchedButNotObserved is not terminal (behaviour change)**:
+  the row is removed from `terminalReadyReasons` (35 rows, 24 needing False, 11 any non-True status). rest-dynamic-controller keeps observing after the escalation and a later pass that finds the correlation token sets Available with no edit (oasgen-provider `dispatch.go`, observeDispatch, at main cf01a0ef), so it is converging by the table's own criterion. BEHAVIOUR: helm4's wait and every `IsTerminalReadyReason` caller no longer fail fast on it. `conditions/ready-reasons-tables.json` regenerated; new tablesDigest `sha256:051c4ccba18f30b7e14c17f20c10ea7c8f1e76ab36463459cbd168f81045926e` (previous `sha256:307177fb925bfddc768e4d90274fcd0c4447de8c0b80fe718875be27b1346d6a`). plumbing#287.
+
 - **2026-12-06 — helm4: requires plumbing v1.134.0, the wait fails fast on six more reasons**:
   `helm4/go.mod` moves from root v1.132.0 to v1.134.0 (#285, #278). helm4's Krateo status reader calls `conditions.IsTerminalReadyReason`, so its wait now reads `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning` and `ServedVersionRefused` at Ready=False as Failed, and `ChildrenForbidden` under any non-True status (Unknown included), instead of running to the timeout. Those five under Ready=Unknown, and Ready=False/Unavailable, still wait. Tests added in `helm4/wait_test.go`.
 

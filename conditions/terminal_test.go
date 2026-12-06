@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe36InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe35InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
 func TestTerminalReadyReasonsAreThe35InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 36 {
-		t.Fatalf("%d terminal reasons, want 36: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851)", len(all))
+	if len(all) != 35 {
+		t.Fatalf("%d terminal reasons, want 35: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus DispatchedButNotObserved (converging, a later observe clears it, plumbing#287), minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -20,8 +20,8 @@ func TestTerminalReadyReasonsAreThe35InTheTable(t *testing.T) {
 			needsFalse++
 		}
 	}
-	if needsFalse != 25 {
-		t.Errorf("%d reasons need Status=False, want 25 (11 hold under any non-True status)", needsFalse)
+	if needsFalse != 24 {
+		t.Errorf("%d reasons need Status=False, want 24 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -56,6 +56,21 @@ func TestUnavailableIsConverging(t *testing.T) {
 		}
 		if conditions.IsDeliberateReadyReason(status, "Unavailable") {
 			t.Errorf("%s/Unavailable must not be deliberate", status)
+		}
+	}
+}
+
+// TestDispatchedButNotObservedIsConverging: rest-dynamic-controller keeps observing after the escalation, and a
+// later pass that finds the correlation token sets Available with no edit, so it is not terminal (plumbing#287).
+func TestDispatchedButNotObservedIsConverging(t *testing.T) {
+	for _, status := range []string{"False", "Unknown"} {
+		if conditions.IsTerminalReadyReason(status, "DispatchedButNotObserved") {
+			t.Errorf("%s/DispatchedButNotObserved must not be terminal: a later observe clears it (plumbing#287)", status)
+		}
+	}
+	for _, r := range conditions.TerminalReadyReasons() {
+		if r.Reason == "DispatchedButNotObserved" {
+			t.Errorf("DispatchedButNotObserved must not be in TerminalReadyReasons (plumbing#287)")
 		}
 	}
 }
