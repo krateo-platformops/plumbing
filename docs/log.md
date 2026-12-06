@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-06 — helm4: requires plumbing v1.134.0, the wait fails fast on six more reasons**:
+  `helm4/go.mod` moves from root v1.132.0 to v1.134.0 (#285, #278). helm4's Krateo status reader calls `conditions.IsTerminalReadyReason`, so its wait now reads `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning` and `ServedVersionRefused` at Ready=False as Failed, and `ChildrenForbidden` under any non-True status (Unknown included), instead of running to the timeout. Those five under Ready=Unknown, and Ready=False/Unavailable, still wait. Tests added in `helm4/wait_test.go`.
+
 - **2026-12-06 — conditions: six permanent core-provider causes are terminal (behaviour change)**:
   `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning` and `ServedVersionRefused`
   join `terminalReadyReasons` (36 rows with ChildrenForbidden, 25 needing False, 11 any non-True status), the five each with NeedsFalse true. core-provider#834

@@ -215,6 +215,37 @@ func TestKrateoStatusPolicyInvalidIsFailed(t *testing.T) {
 	}
 }
 
+// TestKrateoStatusCompositionDefinitionPermanentCausesAreFailed: the five permanent core-provider causes
+// (plumbing v1.134.0) are terminal only under Ready=False; under Ready=Unknown they keep waiting.
+func TestKrateoStatusCompositionDefinitionPermanentCausesAreFailed(t *testing.T) {
+	for _, reason := range []string{"ChartUnreadable", "ScaledToZeroUndeclared", "ControllerRolloutFailed", "ControllerNotRunning", "ServedVersionRefused"} {
+		if got := verdict(t, krateoCR(ready("False", reason))); got != status.FailedStatus {
+			t.Errorf("Ready=False/%s: %s, want Failed", reason, got)
+		}
+		if got := verdict(t, krateoCR(ready("Unknown", reason))); got == status.FailedStatus || got != status.InProgressStatus {
+			t.Errorf("Ready=Unknown/%s: %s, want InProgress (terminal only under False)", reason, got)
+		}
+	}
+}
+
+// TestKrateoStatusChildrenForbiddenIsFailed: ChildrenForbidden (plumbing v1.134.0) is terminal under any
+// non-True status; the cdc writes it as Ready=Unknown.
+func TestKrateoStatusChildrenForbiddenIsFailed(t *testing.T) {
+	for _, st := range []string{"Unknown", "False"} {
+		if got := verdict(t, krateoCR(ready(st, "ChildrenForbidden"))); got != status.FailedStatus {
+			t.Errorf("Ready=%s/ChildrenForbidden: %s, want Failed", st, got)
+		}
+	}
+}
+
+// TestKrateoStatusUnavailableStillWaitsAtFalse: control for plumbing v1.134.0, which split the permanent
+// causes out of Unavailable: Ready=False/Unavailable stays transient.
+func TestKrateoStatusUnavailableStillWaitsAtFalse(t *testing.T) {
+	if got := verdict(t, krateoCR(ready("False", "Unavailable"))); got != status.InProgressStatus {
+		t.Errorf("Ready=False/Unavailable: %s, want InProgress", got)
+	}
+}
+
 // TestKrateoStatusNotObservedIsInProgress: Unknown/NotObserved (plumbing v1.131.0) is in neither table, so
 // the wait keeps waiting.
 func TestKrateoStatusNotObservedIsInProgress(t *testing.T) {
