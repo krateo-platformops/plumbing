@@ -4,7 +4,7 @@
     "module": "github.com/krateo-platformops/plumbing",
     "package": "conditions"
   },
-  "tablesDigest": "sha256:3df7e6cf2f2cf036ed3fdca51d731684e7745af083047baac30b4a839e1f4abc",
+  "tablesDigest": "sha256:1862f503b99c827d42caa0530234b0e6a0c1d716c0d79dfb89d88eebe0d460d6",
   "terminal": [
     {
       "reason": "AuthorizationDenied",
@@ -19,7 +19,19 @@
       "needsFalse": true
     },
     {
+      "reason": "ChartUnreadable",
+      "needsFalse": true
+    },
+    {
       "reason": "ChartVersionMismatch",
+      "needsFalse": true
+    },
+    {
+      "reason": "ControllerNotRunning",
+      "needsFalse": true
+    },
+    {
+      "reason": "ControllerRolloutFailed",
       "needsFalse": true
     },
     {
@@ -103,7 +115,15 @@
       "needsFalse": true
     },
     {
+      "reason": "ScaledToZeroUndeclared",
+      "needsFalse": true
+    },
+    {
       "reason": "SchemaDefaultContradiction",
+      "needsFalse": true
+    },
+    {
+      "reason": "ServedVersionRefused",
       "needsFalse": true
     },
     {

@@ -63,6 +63,17 @@ var terminalReadyReasons = []TerminalReason{
 	{"SpecChangeOutsideCompareScope", true},
 	{"DispatchedButNotObserved", true},
 	{"CorrelationTokenMissing", true},
+	// Written by core-provider's CompositionDefinition controller as Ready=False (core-provider#834), split out of
+	// Unavailable because each is permanent: ChartUnreadable (the chart cannot be read or parsed),
+	// ScaledToZeroUndeclared (scaled to zero without a declaration), ControllerRolloutFailed (the composition
+	// controller's rollout failed), ControllerNotRunning (its controller is not running and will not start) and
+	// ServedVersionRefused (the served version is refused). Core-provider's table has them as verdict "failed",
+	// clearance "indefinite". Literals, like the other rows: only reasons shared by several writers are constants.
+	{"ChartUnreadable", true},
+	{"ScaledToZeroUndeclared", true},
+	{"ControllerRolloutFailed", true},
+	{"ControllerNotRunning", true},
+	{"ServedVersionRefused", true},
 	// Not in the cdc's krateoEval: written by provider-runtime as Ready=False when the krateo.io/management-policy
 	// (ManagementPolicyInvalid) or krateo.io/deletion-policy (DeletionPolicyInvalid) annotation does not parse. The
 	// controller refuses to act until a person fixes the annotation, so a wait is waiting for nothing. It clears by
