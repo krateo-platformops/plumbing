@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-07 — conditions/registry: provider-runtime v1.34.0 (test-only)**:
+  `conditions/registry/writers/provider-runtime.json` is refreshed from v1.33.0 to v1.34.0 (sha256 `d48119e4bd2d262a1a1887a1b49c841c7465089921289d1883b197f070e3486e`, recorded in `sources.json`). One row changes: `CreateWithheldByPolicy` becomes undetermined `[metadata, outside]` (outside: under an observe-only policy the resource is created outside Krateo and then observed; metadata: the management-policy annotation is edited). The registry tests pass unchanged; no behaviour change. Refs plumbing#291.
+
 - **2026-12-07 — conditions/registry: the Ready-reason registry and its tests (test-only, no behaviour change)**:
   `conditions/registry/` holds one schema-v1 file per writer, each a byte-identical copy of the table the writer released:
   composition-dynamic-controller and core-provider (core-provider 2.13.163), rest-dynamic-controller (oasgen-provider 1.9.0),
