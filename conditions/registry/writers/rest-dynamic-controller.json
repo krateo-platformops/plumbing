@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 1,
+  "writer": "rest-dynamic-controller",
+  "_census": {
+    "files_searched": 140,
+    "files_eligible": 140,
+    "patterns": [
+      "rdc: exported funcs returning metav1.Condition or []metav1.Condition, called (type, status, reason read off the value)",
+      "rdc: metav1.Condition composite literals with a Reason key (AST, must be in condition.go)",
+      "rdc: assignments to a .Reason field (AST; comparison.Reason excluded)",
+      "rdc: assignments to a .Type field (AST; exactly one)",
+      "runtime: exported funcs returning metav1.Condition in pkg/tools/unstructured/condition, referenced from rdc or runtime pkg",
+      "runtime: metav1.Condition literals with a Reason key outside the runtime condition package (must be none)"
+    ]
+  },
+  "_fields": {
+    "reasons": "Ready rows ONLY, by definition. A consumer may reject any row here whose type is not Ready.",
+    "_nonReadyRows": "Every non-Ready row THIS repo constructs, with the same key shape and its real type. Readers ignore every _-prefixed key; if a later schema version admits non-Ready types this section moves into reasons. It holds no other writer's rows.",
+    "writer": "Who defines the reason. Top level: the repo name of the constructing code whose file this is (rest-dynamic-controller); per row, rest-dynamic-controller. Every row in this file has that writer; rows another writer defines are named in _inheritedFrom.",
+    "clearsBy": "Present if and only if status is not True, in both sections. Six values, anything else is rejected. controller: a later pass can clear it with nothing else changing (retries, backoff, convergence). spec: needs an edit to a Krateo object spec, this object or one it is defined by (a RestDefinition edit counts for a reason written on a generated CR); bumps metadata.generation. metadata: needs an edit to the object annotations or labels; does NOT bump metadata.generation. outside: needs a change outside Krateo objects (the remote API state, a credentials Secret content, network, DNS, cert, an external system permission). deliberate: the intended resting state, nothing should clear it. undetermined: the code that writes the reason does not settle it; every such row is named in _undetermined with its possible routes, in both directions.",
+    "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging) even though plumbing v1.128.0 terminal table still lists Unavailable as terminal until the switch ships.",
+    "clearsBy: DriftNotConverging": "spec. The constructor comment states the remedy is a declaration change (usually a responseTransform), and the controller stops issuing the update, so no later pass clears it.",
+    "clearsBy: CorrelationTokenMissing": "spec. Cleared only by someone setting the correlation spec field; the controller does not resolve it itself.",
+    "clearsBy: UpdateBody*": "spec for the three non-True rows. The removed set empties only if the CR stops expressing those keys or the update schema gains them (a RestDefinition edit), and Inspected == 0 with the prune having run means a shape existed and the assembled body was empty, which is a spec state.",
+    "clearsBy: reasons that appear on two types": "AuthorizationDenied is outside on both Ready and Synced; ReconcilePaused is Ready=True (no clearsBy) and Synced=False (deliberate), so they differ in status; CreateFailed and NoCreateVerbDeclared are undetermined on both types.",
+    "_undetermined": "Rows (type/reason) with clearsBy undetermined, each with its possible routes. clearsBy is \"undetermined\" if and only if the row is listed here.",
+    "clearsBy: metadata": "metadata is separate from spec on purpose, and must not be simplified into it: the distinction is operational. A spec edit bumps metadata.generation and an annotation or label edit does not, so a reader expecting a spec row to clear through a generation change would never see one for an annotation edit. Used by Synced/ManagementPolicyInvalid and Synced/DeletionPolicyInvalid.",
+    "terminal": "Not a row key in v1 (rows have exactly reason, type, status, writer, plus clearsBy when status is not True). Its definition and values are in docs/ready-reasons.md.",
+    "verdict": "Not a row key in v1: a verdict is a READER's classification (the composition rollup's), not the writer's fact. The Ready rows' verdicts are in docs/ready-reasons.md. The rows in _nonReadyRows are outside the v1 contract and still carry theirs (always unevaluated).",
+    "_inheritedFrom": "Rows another writer owns and this controller emits through unstructured-runtime, whose own released file at the named tag carries them. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads both lists. reasons: Ready reason names. nonReadyReasons: non-Ready rows as Type/Reason. The two sets are kept apart so the guard can tell a missing Ready row from a missing Synced row.",
+    "_undetermined routes": "The values allowed in an _undetermined row's routes, sorted, at least two distinct. controller: a later pass clears it with nothing else changing. spec: an edit to the spec of this object or of one it is defined by (a RestDefinition edit counts for a reason written on a generated CR). metadata: an edit to this object's annotations or labels (does not bump metadata.generation). outside: a change outside Krateo objects (remote API state, a Secret's content, network, a provider upgrade). Unlike clearsBy there is no deliberate or undetermined route."
+  },
+  "_undetermined": {
+    "Ready/Pending": {
+      "routes": [
+        "controller",
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: one row, four code paths. An async create in flight clears by itself, but a dependentLookup whose referent never appears (PendingReferent shares this exact type, status and reason) waits until another object is created or the lookup is edited, and the reason cannot tell them apart."
+    },
+    "Ready/CreateRefusedPersistently": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the vendor refused the create (a 4xx) for long enough to report, and the code cannot tell a request this CR got wrong (spec) from a refusal that depends on the API's own state (outside); the message says only \"last status N\"."
+    },
+    "Ready/CreateFailed": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: an endpoint-allowlist refusal clears when the operator changes the controller's allowlist (outside Krateo objects) or when the definition names a permitted host (spec); both are real remedies and the code records only that the policy digest changed."
+    },
+    "Synced/CreateFailed": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the Synced copy of Ready/CreateFailed (createEndpointRefusedResult writes both), so it has the same two remedies, an allowlist change (outside) or a definition naming a permitted host (spec)."
+    },
+    "Ready/UpdateFailed": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the same allowlist refusal as CreateFailed with the same two remedies (allowlist change is outside, a definition naming a permitted host is spec); unlike CreateFailed nothing re-drives it when the policy changes."
+    },
+    "Ready/NoIdentifierRecorded": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the create reported success but the response carried none of the declared identifiers; whether the fix is a declaration (spec: identifiers or a findby) or the vendor returning them (outside) is not decided anywhere in the code, and the message only says not to delete the resource."
+    },
+    "Ready/NoCreateVerbDeclared": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: with a findby declared it also becomes Ready if the external resource appears (outside) with no edit, without one only a declared create verb clears it (spec), and the reason is the same in both shapes."
+    },
+    "Synced/NoCreateVerbDeclared": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the Synced copy of Ready/NoCreateVerbDeclared, written in the same call with the same message, so the same two shapes (findby: outside or spec; no findby: spec)."
+    },
+    "Ready/DispatchedButNotObserved": {
+      "routes": [
+        "controller",
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the message names a mismatched correlation.echoedAt as the \"most likely cause\" (spec), but a vendor slow to list the invocation, or never listing it, is outside, and a later observe that finds the token clears it with no change."
+    },
+    "Observed/NoResponseBody": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the observe obtained no body (the API answers with a status code alone, or an error path returned none), and nothing in the code says whether that is permanent for the endpoint (a declaration) or a vendor state."
+    },
+    "ResolverDigestRecorded/DigestFieldAbsent": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the message offers two remedies, re-apply the RestDefinition so the CRD is regenerated or upgrade the provider that generated it; the first is not an edit to anything and the second is outside Krateo objects."
+    }
+  },
+  "_nonReadyRows": [
+    {
+      "reason": "CreateFailed",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "ResponseObtained",
+      "type": "Observed",
+      "status": "True",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller"
+    },
+    {
+      "reason": "NoResponseBody",
+      "type": "Observed",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "UpdateBodyComplete",
+      "type": "UpdateBodyComplete",
+      "status": "True",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller"
+    },
+    {
+      "reason": "UpdateBodyPathsPruned",
+      "type": "UpdateBodyComplete",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "UpdateBodyPruneDisabled",
+      "type": "UpdateBodyComplete",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "UpdateBodyNothingInspected",
+      "type": "UpdateBodyComplete",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "DigestRecorded",
+      "type": "ResolverDigestRecorded",
+      "status": "True",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller"
+    },
+    {
+      "reason": "DigestFieldAbsent",
+      "type": "ResolverDigestRecorded",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "NoCreateVerbDeclared",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "AuthorizationDenied",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "outside"
+    }
+  ],
+  "_inheritedFrom": {
+    "repo": "krateo-platformops/unstructured-runtime",
+    "tag": "v1.45.2",
+    "reasons": [
+      "Unavailable",
+      "Creating",
+      "Deleting",
+      "Available",
+      "ReconcilePaused",
+      "ObserveFailed",
+      "CreateOutcomeUnknown",
+      "CreateOutcomeUnanswerable",
+      "CreateOutcomeUnresolved",
+      "DeletionWaitsOnCreateOutcome",
+      "CreateNotDeclared",
+      "UpdateNotDeclared"
+    ],
+    "nonReadyReasons": [
+      "Synced/ReconcileSuccess",
+      "Synced/ReconcileError",
+      "Synced/ReconcilePaused",
+      "Synced/ReconcileDeferred",
+      "Synced/ManagementPolicyInvalid",
+      "Synced/DeletionPolicyInvalid"
+    ]
+  },
+  "reasons": [
+    {
+      "reason": "Pending",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "Updating",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "CreateRefusedPersistently",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "DriftNotConverging",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "SpecChangeNoUpdateVerb",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "SpecChangeOutsideCompareScope",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "CreateUnreachable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "CreateFailed",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "UpdateFailed",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "AuthorizationDenied",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "outside"
+    },
+    {
+      "reason": "NoIdentifierRecorded",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "AssumedUpToDate",
+      "type": "Ready",
+      "status": "True",
+      "writer": "rest-dynamic-controller"
+    },
+    {
+      "reason": "NoCreateVerbDeclared",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "ResourceNotUpToDate",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "CorrelationTokenMissing",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "DispatchedButNotObserved",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    }
+  ]
+}

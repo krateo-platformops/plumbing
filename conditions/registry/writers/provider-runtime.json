@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "writer": "provider-runtime",
+  "reasons": [
+    {
+      "reason": "Available",
+      "type": "Ready",
+      "status": "True",
+      "writer": "provider-runtime"
+    },
+    {
+      "reason": "CreateWithheldByPolicy",
+      "type": "Ready",
+      "status": "False",
+      "writer": "provider-runtime",
+      "clearsBy": "outside"
+    },
+    {
+      "reason": "Creating",
+      "type": "Ready",
+      "status": "False",
+      "writer": "provider-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "Deleting",
+      "type": "Ready",
+      "status": "False",
+      "writer": "provider-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "DeletionPolicyInvalid",
+      "type": "Ready",
+      "status": "False",
+      "writer": "provider-runtime",
+      "clearsBy": "metadata"
+    },
+    {
+      "reason": "ManagementPolicyInvalid",
+      "type": "Ready",
+      "status": "False",
+      "writer": "provider-runtime",
+      "clearsBy": "metadata"
+    },
+    {
+      "reason": "NotObserved",
+      "type": "Ready",
+      "status": "Unknown",
+      "writer": "provider-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "ReconcilePaused",
+      "type": "Ready",
+      "status": "Unknown",
+      "writer": "provider-runtime",
+      "clearsBy": "deliberate"
+    },
+    {
+      "reason": "Unavailable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "provider-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "UpdateWithheldByPolicy",
+      "type": "Ready",
+      "status": "True",
+      "writer": "provider-runtime"
+    }
+  ]
+}
