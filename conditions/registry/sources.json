@@ -37,8 +37,8 @@
   {
     "writer": "unstructured-runtime",
     "repo": "krateo-platformops/unstructured-runtime",
-    "tag": "v1.49.0",
+    "tag": "v1.50.0",
     "path": "docs/ready-reasons.json",
-    "sha256": "97e2bb7586268008ac158a3bcda3b6de92e1e07379e3a035c293a14b55e406c3"
+    "sha256": "0b91aa7ee80882204f1726553ae47be0c719f0ea1c7da89249e816307e8b99ed"
   }
 ]
