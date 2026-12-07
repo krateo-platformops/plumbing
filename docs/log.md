@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-07 — conditions/registry: unstructured-runtime v1.50.0 (test-only)**:
+  `conditions/registry/writers/unstructured-runtime.json` is refreshed from v1.49.0 to v1.50.0 (sha256 `0b91aa7ee80882204f1726553ae47be0c719f0ea1c7da89249e816307e8b99ed`, recorded in `sources.json`). One row changes: `CreateWithheldByPolicy` becomes undetermined `[metadata, outside]`. It ships together with the runtime fix krateo-platformops/unstructured-runtime#183 (under observe-only, the refusal now retracts once the resource is observed). The registry tests pass unchanged; no behaviour change. Refs plumbing#291.
+
 - **2026-12-07 — conditions/registry: provider-runtime v1.34.0 (test-only)**:
   `conditions/registry/writers/provider-runtime.json` is refreshed from v1.33.0 to v1.34.0 (sha256 `d48119e4bd2d262a1a1887a1b49c841c7465089921289d1883b197f070e3486e`, recorded in `sources.json`). One row changes: `CreateWithheldByPolicy` becomes undetermined `[metadata, outside]` (outside: under an observe-only policy the resource is created outside Krateo and then observed; metadata: the management-policy annotation is edited). The registry tests pass unchanged; no behaviour change. Refs plumbing#291.
 
