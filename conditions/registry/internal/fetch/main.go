@@ -14,7 +14,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"time"
 
 	"github.com/krateo-platformops/plumbing/dialguard"
@@ -38,8 +38,14 @@ func main() {
 }
 
 func run(dir string) error {
-	manifest := filepath.Join(dir, "sources.json")
-	raw, err := os.ReadFile(manifest)
+	// os.Root confines every read and write to the registry directory.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	const manifest = "sources.json"
+	raw, err := root.ReadFile(manifest)
 	if err != nil {
 		return err
 	}
@@ -56,7 +62,7 @@ func run(dir string) error {
 		}
 		sum := sha256.Sum256(body)
 		s.SHA256 = hex.EncodeToString(sum[:])
-		if err := os.WriteFile(filepath.Join(dir, "writers", s.Writer+".json"), body, 0o644); err != nil {
+		if err := root.WriteFile(path.Join("writers", s.Writer+".json"), body, 0o600); err != nil {
 			return err
 		}
 		fmt.Printf("%s %s@%s %s\n", s.Writer, s.Repo, s.Tag, s.SHA256)
@@ -65,7 +71,7 @@ func run(dir string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(manifest, append(out, '\n'), 0o644)
+	return root.WriteFile(manifest, append(out, '\n'), 0o600)
 }
 
 func get(c *http.Client, url string) ([]byte, error) {
