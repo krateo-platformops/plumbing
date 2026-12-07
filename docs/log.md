@@ -9,6 +9,14 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-07 — conditions/registry: the Ready-reason registry and its tests (test-only, no behaviour change)**:
+  `conditions/registry/` holds one schema-v1 file per writer, each a byte-identical copy of the table the writer released:
+  composition-dynamic-controller and core-provider (core-provider 2.13.163), rest-dynamic-controller (oasgen-provider 1.9.0),
+  unstructured-runtime (v1.49.0), provider-runtime (v1.33.0) and alert-provider (0.2.93); 77 rows. `sources.json` records repo, tag, path and
+  sha256 of each; `go generate ./conditions/registry` (network, maintainers only) refreshes them. Hermetic tests check provenance, schema v1 and the
+  `_undetermined` amendments, agreement with `IsTerminalReadyReason` and `IsDeliberateReadyReason`, no row repeated across writers, and that every
+  reason of the terminal and deliberate tables is declared by a writer (exempt: `TerminalByDesign`, a convention any child declares). Nothing is exported. plumbing#278.
+
 - **2026-12-06 — conditions: DispatchedButNotObserved is not terminal (behaviour change)**:
   the row is removed from `terminalReadyReasons` (35 rows, 24 needing False, 11 any non-True status). rest-dynamic-controller keeps observing after the escalation and a later pass that finds the correlation token sets Available with no edit (oasgen-provider `dispatch.go`, observeDispatch, at main cf01a0ef), so it is converging by the table's own criterion. BEHAVIOUR: helm4's wait and every `IsTerminalReadyReason` caller no longer fail fast on it. `conditions/ready-reasons-tables.json` regenerated; new tablesDigest `sha256:051c4ccba18f30b7e14c17f20c10ea7c8f1e76ab36463459cbd168f81045926e` (previous `sha256:307177fb925bfddc768e4d90274fcd0c4447de8c0b80fe718875be27b1346d6a`). plumbing#287.
 

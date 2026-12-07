@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "writer": "unstructured-runtime",
+  "_fields": {
+    "derived": [
+      "type",
+      "status",
+      "reason",
+      "writer"
+    ],
+    "asserted": [
+      "clearsBy"
+    ]
+  },
+  "reasons": [
+    {
+      "reason": "ReconcilePaused",
+      "type": "Ready",
+      "status": "True",
+      "writer": "unstructured-runtime"
+    },
+    {
+      "reason": "UpdateNotDeclared",
+      "type": "Ready",
+      "status": "True",
+      "writer": "unstructured-runtime"
+    },
+    {
+      "reason": "CreateNotDeclared",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "CreateOutcomeUnanswerable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "metadata"
+    },
+    {
+      "reason": "CreateOutcomeUnknown",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "CreateOutcomeUnresolved",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "metadata"
+    },
+    {
+      "reason": "CreateWithheldByPolicy",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "metadata"
+    },
+    {
+      "reason": "Creating",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "Deleting",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "DeletionWaitsOnCreateOutcome",
+      "type": "Ready",
+      "status": "False",
+      "writer": "unstructured-runtime",
+      "clearsBy": "metadata"
+    },
+    {
+      "reason": "ObserveFailed",
+      "type": "Ready",
+      "status": "Unknown",
+      "writer": "unstructured-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "NotObserved",
+      "type": "Ready",
+      "status": "Unknown",
+      "writer": "unstructured-runtime",
+      "clearsBy": "controller"
+    },
+    {
+      "reason": "ReconcilePaused",
+      "type": "Ready",
+      "status": "Unknown",
+      "writer": "unstructured-runtime",
+      "clearsBy": "deliberate"
+    }
+  ],
+  "_undetermined": {
+    "Ready/CreateNotDeclared": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "spec for handlers whose verbs come from a defining object (a RestDefinition for rest-dynamic-controller); outside for compiled handlers, where only a new controller version declares the verb"
+    }
+  }
+}

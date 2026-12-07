@@ -1,0 +1,44 @@
+[
+  {
+    "writer": "alert-provider",
+    "repo": "krateo-platformops/alert-provider",
+    "tag": "0.2.93",
+    "path": "docs/ready-reasons.json",
+    "sha256": "f18617e48e4476f1403852f935d562e6919ae28dcbb1194a2fe95d7639c60d0c"
+  },
+  {
+    "writer": "composition-dynamic-controller",
+    "repo": "krateo-platformops/core-provider",
+    "tag": "2.13.163",
+    "path": "docs/ready-reasons.registry.json",
+    "sha256": "fb0f7b55bc1d2f22da4269ded2e54adc5c7462b94d6912bb688a2d7f97acb3d4"
+  },
+  {
+    "writer": "core-provider",
+    "repo": "krateo-platformops/core-provider",
+    "tag": "2.13.163",
+    "path": "docs/cd-ready-reasons.registry.json",
+    "sha256": "38084b8666564ca40ccc945577b60afb78bec7264084cdfdde0debc9ef3708ca"
+  },
+  {
+    "writer": "provider-runtime",
+    "repo": "krateo-platformops/provider-runtime",
+    "tag": "v1.33.0",
+    "path": "docs/ready-reasons.json",
+    "sha256": "85fa61b101f2d087f7be62cabb928a3f94c7e825239d32c7d69068e31fd9457c"
+  },
+  {
+    "writer": "rest-dynamic-controller",
+    "repo": "krateo-platformops/oasgen-provider",
+    "tag": "1.9.0",
+    "path": "go/rest-dynamic-controller/docs/ready-reasons.json",
+    "sha256": "f8e2d97aaa30d9297d74dceafa1088a31418f2e6b999d927c6313235a1024835"
+  },
+  {
+    "writer": "unstructured-runtime",
+    "repo": "krateo-platformops/unstructured-runtime",
+    "tag": "v1.49.0",
+    "path": "docs/ready-reasons.json",
+    "sha256": "97e2bb7586268008ac158a3bcda3b6de92e1e07379e3a035c293a14b55e406c3"
+  }
+]
