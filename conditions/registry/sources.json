@@ -23,9 +23,9 @@
   {
     "writer": "provider-runtime",
     "repo": "krateo-platformops/provider-runtime",
-    "tag": "v1.33.0",
+    "tag": "v1.34.0",
     "path": "docs/ready-reasons.json",
-    "sha256": "85fa61b101f2d087f7be62cabb928a3f94c7e825239d32c7d69068e31fd9457c"
+    "sha256": "d48119e4bd2d262a1a1887a1b49c841c7465089921289d1883b197f070e3486e"
   },
   {
     "writer": "rest-dynamic-controller",
