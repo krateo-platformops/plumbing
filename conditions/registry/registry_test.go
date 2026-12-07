@@ -26,10 +26,10 @@ func liveTables() tables {
 		exempt:     exemptions,
 	}
 	for _, r := range conditions.TerminalReadyReasons() {
-		t.reasons = append(t.reasons, r.Reason)
+		t.terminalRows = append(t.terminalRows, r.Reason)
 	}
 	for _, r := range conditions.DeliberateReadyReasons() {
-		t.reasons = append(t.reasons, r.Reason)
+		t.deliberateRows = append(t.deliberateRows, statusReason{r.Reason, r.Status})
 	}
 	return t
 }
@@ -82,7 +82,7 @@ func report(t *testing.T, name string, r result) {
 	if r.inspected == 0 {
 		t.Errorf("%s inspected nothing", name)
 	}
-	t.Logf("%s: inspected %d, %d violations", name, r.inspected, len(r.violations))
+	t.Logf("%s: inspected %d, skipped %d non-Ready, %d violations", name, r.inspected, r.skipped, len(r.violations))
 }
 
 func TestProvenance(t *testing.T) {
@@ -112,6 +112,7 @@ func TestConsistentWithConditionsTables(t *testing.T) {
 		r := checkConsistency(f, liveTables())
 		all.violations = append(all.violations, r.violations...)
 		all.inspected += r.inspected
+		all.skipped += r.skipped
 	}
 	report(t, "consistency", all)
 }

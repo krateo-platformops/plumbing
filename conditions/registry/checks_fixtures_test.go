@@ -33,10 +33,11 @@ func fx(t *testing.T, name, body string) file {
 
 func fixtureTables() tables {
 	return tables{
-		terminal:   func(s, r string) bool { return s != "True" && r == "Stuck" },
-		deliberate: func(s, r string) bool { return s == "Unknown" && r == "Rest" },
-		reasons:    []string{"Stuck", "Rest"},
-		exempt:     map[string]string{},
+		terminal:       func(s, r string) bool { return s != "True" && r == "Stuck" },
+		deliberate:     func(s, r string) bool { return s == "Unknown" && r == "Rest" },
+		terminalRows:   []string{"Stuck"},
+		deliberateRows: []statusReason{{"Rest", "Unknown"}},
+		exempt:         map[string]string{},
 	}
 }
 
@@ -124,8 +125,8 @@ func TestFixtureDuplicatesBite(t *testing.T) {
 func TestFixtureCoverageBites(t *testing.T) {
 	f := fx(t, "w.json", goodFile)
 	tb := fixtureTables()
-	tb.reasons = append(tb.reasons, "Orphan")
-	wantViolation(t, checkCoverage([]file{f}, tb), "Orphan is declared by no writer file")
+	tb.terminalRows = append(tb.terminalRows, "Orphan")
+	wantViolation(t, checkCoverage([]file{f}, tb), "terminal row Orphan is covered by no writer row")
 	tb.exempt = map[string]string{"Stuck": "why"}
 	wantViolation(t, checkCoverage([]file{f}, tb), "stale exemption")
 	tb.exempt = map[string]string{"Gone": "why"}
@@ -147,4 +148,31 @@ func TestFixtureProvenanceBites(t *testing.T) {
 	g := fx(t, "w.json", strings.Replace(goodFile, `"writer": "w", "_note"`, `"writer": "z", "_note"`, 1))
 	sum = sha256.Sum256(g.raw)
 	wantViolation(t, checkProvenance([]source{{Writer: "w", SHA256: hex.EncodeToString(sum[:])}}, []file{g}), "top-level writer")
+}
+
+func TestFixtureCoverageIsStatusAwareAndReadyOnly(t *testing.T) {
+	// Stuck declared only at status True, and as a Synced row: neither covers the terminal row.
+	onlyTrue := fx(t, "w.json", `{"writer":"w","reasons":[
+	 {"reason":"Stuck","type":"Ready","status":"True","writer":"w"},
+	 {"reason":"Stuck","type":"Synced","status":"False","writer":"w","clearsBy":"spec"},
+	 {"reason":"Rest","type":"Ready","status":"False","writer":"w","clearsBy":"spec"}]}`)
+	r := checkCoverage([]file{onlyTrue}, fixtureTables())
+	wantViolation(t, r, "terminal row Stuck is covered by no writer row")
+	wantViolation(t, r, "deliberate row Rest/Unknown is covered by no writer row")
+	// A reason in both tables is two items.
+	both := fixtureTables()
+	both.deliberateRows = append(both.deliberateRows, statusReason{"Stuck", "False"})
+	both.deliberate = func(s, r string) bool { return (s == "Unknown" && r == "Rest") || (s == "False" && r == "Stuck") }
+	both.terminal = func(s, r string) bool { return s != "True" && r == "Stuck" }
+	if got := checkCoverage([]file{fx(t, "w.json", goodFile)}, both).inspected; got != 3 {
+		t.Errorf("inspected %d coverage items, want 3", got)
+	}
+	// A Synced row outside the tables is not held against them.
+	synced := fx(t, "w.json", `{"writer":"w","reasons":[
+	 {"reason":"Whatever","type":"Synced","status":"False","writer":"w","clearsBy":"spec"},
+	 {"reason":"Stuck","type":"Ready","status":"False","writer":"w","clearsBy":"spec"}]}`)
+	c := checkConsistency(synced, fixtureTables())
+	if len(c.violations) != 0 || c.inspected != 1 || c.skipped != 1 {
+		t.Errorf("synced row: inspected %d skipped %d violations %q", c.inspected, c.skipped, c.violations)
+	}
 }

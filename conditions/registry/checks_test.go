@@ -33,6 +33,7 @@ type file struct {
 type result struct {
 	violations []string
 	inspected  int
+	skipped    int // rows not considered because they are not Ready rows
 }
 
 func (r *result) addf(format string, args ...any) {
@@ -247,11 +248,18 @@ func checkShape(f file) result {
 type tables struct {
 	terminal   func(status, reason string) bool
 	deliberate func(status, reason string) bool
-	// reasons are the reasons of every row of the terminal and deliberate tables.
-	reasons []string
+	// terminalRows are the reasons of the terminal table's rows; deliberateRows are the
+	// (reason, status) pairs of the deliberate table's rows. They are separate coverage items.
+	terminalRows   []string
+	deliberateRows []statusReason
 	// exempt maps a table reason that no single writer owns to the reason it is exempt.
 	exempt map[string]string
 }
+
+type statusReason struct{ reason, status string }
+
+// isReady reports whether a row is a Ready-condition row: the conditions tables describe only those.
+func isReady(m map[string]any) bool { return str(m, "type") == "Ready" }
 
 // checkConsistency: the file's reasons rows against the conditions tables.
 func checkConsistency(f file, t tables) result {
@@ -262,6 +270,10 @@ func checkConsistency(f file, t tables) result {
 	}
 	for _, m := range f.rows("reasons") {
 		status, reason, clears := str(m, "status"), str(m, "reason"), str(m, "clearsBy")
+		if !isReady(m) {
+			r.skipped++
+			continue // the conditions tables are Ready-only
+		}
 		if status == "True" || !slices.Contains(allRoutes, clears) {
 			continue // True rows are not in the tables; a bad clearsBy is the shape check's finding
 		}
@@ -334,32 +346,56 @@ func checkNoDuplicates(files []file) result {
 	return r
 }
 
-// checkCoverage: every reason of the conditions tables is declared by some writer file, bar the
-// listed exemptions; an exemption a writer declares is stale.
+// checkCoverage: every row of the conditions tables is covered by a writer row, bar the listed
+// exemptions; an exemption a writer declares is stale. A terminal-table row is covered only by a
+// writer row of type Ready and status other than True that the table's own predicate calls
+// terminal; a deliberate-table row only by a Ready row the deliberate predicate accepts. The two
+// tables are separate coverage items, so a reason in both is checked twice.
 func checkCoverage(files []file, t tables) result {
 	var r result
-	declared := map[string]string{} // reason -> a file declaring it
+	declared := map[string]string{} // reason -> a file declaring it, by name, under any type or status
+	var ready []map[string]any
 	for _, f := range files {
 		for _, m := range f.rows("reasons") {
 			declared[str(m, "reason")] = f.name
+			if !isReady(m) {
+				r.skipped++
+				continue
+			}
+			ready = append(ready, m)
 		}
 	}
-	reasons := slices.Clone(t.reasons)
-	sort.Strings(reasons)
-	reasons = slices.Compact(reasons)
-	for _, reason := range reasons {
-		r.inspected++
-		_, isDeclared := declared[reason]
-		_, exempt := t.exempt[reason]
-		switch {
-		case !isDeclared && !exempt:
-			r.addf("conditions tables: reason %s is declared by no writer file", reason)
-		case isDeclared && exempt:
-			r.addf("%s %s: exempt (%s) but a writer declares it: stale exemption", declared[reason], reason, t.exempt[reason])
+	covered := func(pred func(status, reason string) bool, reason, status string) bool {
+		for _, m := range ready {
+			s := str(m, "status")
+			if s != "True" && str(m, "reason") == reason && pred(s, reason) && (status == "" || s == status) {
+				return true
+			}
 		}
+		return false
+	}
+	exemptSeen := map[string]bool{}
+	item := func(label, reason string, ok bool) {
+		r.inspected++
+		if why, exempt := t.exempt[reason]; exempt {
+			exemptSeen[reason] = true
+			if f, d := declared[reason]; d {
+				r.addf("%s %s: exempt (%s) but a writer declares it: stale exemption", f, reason, why)
+			}
+			return
+		}
+		if !ok {
+			r.addf("conditions tables: %s is covered by no writer row (type Ready, status that the table accepts)", label)
+		}
+	}
+	for _, reason := range t.terminalRows {
+		item("terminal row "+reason, reason, covered(t.terminal, reason, ""))
+	}
+	for _, d := range t.deliberateRows {
+		item("deliberate row "+d.reason+"/"+d.status, d.reason, covered(t.deliberate, d.reason, d.status))
 	}
 	for reason := range t.exempt {
-		if !slices.Contains(reasons, reason) {
+		if !exemptSeen[reason] {
 			r.addf("exemption %s is not a reason of the conditions tables: stale exemption", reason)
 		}
 	}
