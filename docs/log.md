@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-08 — conditions/registry: rest-dynamic-controller writer file refreshed to oasgen-provider 1.12.0 (test data only)**:
+  `conditions/registry/writers/rest-dynamic-controller.json` moves from oasgen-provider 1.9.0 to 1.12.0 via `go generate` (sha256 `b6920b587e7d3b6e012a8d12f896f54c565bcd1d7b30852f366a92d55d7fe490`). Ready rows unchanged (16); `_undetermined` unchanged (11). Two new non-Ready rows: `RequestBodyAddressable/False/SpecFieldNotSendable` and `UpdateBodyComplete/False/UpdateBodyFieldsUnsendable` (both clearsBy spec). The conditions tables do not move.
+
 - **2026-12-08 — crdgen: a non-integer status.observedGeneration is refused, an untyped one replaced (#298, behaviour change)**:
   BEHAVIOUR CHANGE for crdgen callers, for a managed resource. A concrete non-integer `status.observedGeneration` now fails generation with `*ConventionConflictError` (fields `Path`, `Type`); it was kept, with a `KindConventionConflict` warning, and the CRD then installed but rejected every status write of an int64 generation. An untyped declaration is replaced by `{type: integer, format: int64}` with the new warning kind `KindConventionReplaced` (does not lose enforcement). An integer declaration is kept and an absent one injected, as before. Matching is case-sensitive: only the exact key `observedGeneration` under status. `KindConventionConflict` stays exported but is deprecated and no longer emitted. oasgen-provider and core-provider reviewed it and filter the reserved name before composing, so neither can reach the refusal. Tests in `crdgen/observedgeneration_test.go`; the refusal and replacement tests fail against the old logic.
 
