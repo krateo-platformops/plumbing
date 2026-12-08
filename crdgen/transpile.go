@@ -1028,6 +1028,8 @@ func mergeConditionedStatus(status *apiextensionsv1.JSONSchemaProps) []Warning {
 				"declared, so a controller writing the object's generation (an int64) will have that write "+
 				"rejected or pruned", og.Type)})
 	}
+	// Allocated per call, so no two generated CRDs share the Minimum pointer.
+	minOG := 0.0
 	status.Properties["conditions"] = apiextensionsv1.JSONSchemaProps{
 		Type:        "array",
 		Description: "Conditions of the resource.",
@@ -1039,6 +1041,8 @@ func mergeConditionedStatus(status *apiextensionsv1.JSONSchemaProps) []Warning {
 					Description: "LastTransitionTime is the last time this condition transitioned from one status to another."},
 				"message": {Type: "string",
 					Description: "A Message containing details about this condition's last transition from one status to another, if any."},
+				"observedGeneration": {Type: "integer", Format: "int64", Minimum: &minOG,
+					Description: "ObservedGeneration is the .metadata.generation that the condition was set based upon."},
 				"reason": {Type: "string", Description: "A Reason for this condition's last transition from one status to another."},
 				"status": {Type: "string", Description: "Status of this condition; is it currently True, False, or Unknown?"},
 				"type":   {Type: "string", Description: "Type of this condition. At most one of each condition type may apply to a resource at any point in time."},
