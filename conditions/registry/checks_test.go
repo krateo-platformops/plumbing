@@ -147,6 +147,9 @@ func checkShape(f file) result {
 			continue
 		}
 		key := rowKey(m)
+		if !isReady(m) {
+			r.addf("%s %s: type %q in reasons; reasons holds only Ready rows (schema v1), put it in _nonReadyRows", f.name, key, str(m, "type"))
+		}
 		want := []string{"clearsBy", "reason", "status", "type", "writer"}
 		if str(m, "status") == "True" {
 			want = []string{"reason", "status", "type", "writer"}
