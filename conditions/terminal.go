@@ -86,6 +86,12 @@ var terminalReadyReasons = []TerminalReason{
 	{"ControllerRolloutFailed", true},
 	{"ControllerNotRunning", true},
 	{"ServedVersionRefused", true},
+	// ChartDigestNotEnforceable: written by core-provider's CompositionDefinition controller as Ready=False since
+	// 2.13.164 (core-provider#846). The definition pins spec.chart.digest but the controller image cannot enforce it
+	// (the image does not announce chart-digest), or a follower's digest disagrees with its owner's. It clears only
+	// by rolling the image, dropping or aligning the digest, or deleting the owner (outside or spec). Core-provider's
+	// table has it as verdict "failed", clearance "indefinite", the same class as ChartDigestMismatch.
+	{"ChartDigestNotEnforceable", true},
 	// Not in the cdc's krateoEval: written by provider-runtime as Ready=False when the krateo.io/management-policy
 	// (ManagementPolicyInvalid) or krateo.io/deletion-policy (DeletionPolicyInvalid) annotation does not parse. The
 	// controller refuses to act until a person fixes the annotation, so a wait is waiting for nothing. It clears by

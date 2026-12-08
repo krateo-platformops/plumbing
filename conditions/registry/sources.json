@@ -9,16 +9,16 @@
   {
     "writer": "composition-dynamic-controller",
     "repo": "krateo-platformops/core-provider",
-    "tag": "2.13.163",
+    "tag": "2.13.164",
     "path": "docs/ready-reasons.registry.json",
-    "sha256": "fb0f7b55bc1d2f22da4269ded2e54adc5c7462b94d6912bb688a2d7f97acb3d4"
+    "sha256": "671dd702d321b0427a2849cb3d765ee2cc24fae35f2b06a44b3276ac05a611e8"
   },
   {
     "writer": "core-provider",
     "repo": "krateo-platformops/core-provider",
-    "tag": "2.13.163",
+    "tag": "2.13.164",
     "path": "docs/cd-ready-reasons.registry.json",
-    "sha256": "38084b8666564ca40ccc945577b60afb78bec7264084cdfdde0debc9ef3708ca"
+    "sha256": "744ad6f77ca817019f795814de4cf3da160265e1383587ed75a6a6b26ba12a9c"
   },
   {
     "writer": "provider-runtime",
