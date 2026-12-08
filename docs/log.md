@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-08 — conditions/registry: the shape check refuses non-Ready rows in `reasons` (test-only)**:
+  `checkShape` now reports a violation for any row in a writer file's top-level `reasons` whose `type` is not `Ready`; schema v1 keeps `reasons` to Ready rows and puts other condition types in `_nonReadyRows`. Before, such a row was silently skipped by the consistency and coverage checks (those skips stay as defence in depth). All six vendored writer files already comply. Bite test in `checks_fixtures_test.go`.
+
 - **2026-12-08 — helm4: requires plumbing v1.136.0, the wait fails fast on ChartDigestNotEnforceable**:
   `helm4/go.mod` moves from root v1.135.0 to v1.136.0 (#294). Root v1.136.0 adds `ChartDigestNotEnforceable` to the terminal table (36 rows, 25 needing False; tablesDigest `sha256:3786d1c297ab71e4080fce5a4044df13665db6c71ff9215d9959dd6b4e08ebba`). helm4's Krateo status reader calls `conditions.IsTerminalReadyReason`, so BEHAVIOUR: a child at Ready=False/ChartDigestNotEnforceable now reads as Failed and the wait fails fast instead of running to the timeout; at Ready=Unknown it still waits. Test `TestKrateoStatusChartDigestNotEnforceableFailsFast` in `helm4/wait_test.go`; it fails against v1.135.0.
 

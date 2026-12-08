@@ -84,6 +84,7 @@ func TestFixtureShapeBites(t *testing.T) {
 		{"extra undetermined key", `"why":"depends"`, `"why":"depends","x":1`, "want exactly [routes why]"},
 		{"entry without row", `"Ready/Either"`, `"Ready/Nothing"`, "matches 0 undetermined rows"},
 		{"row without entry", `"_undetermined": {"Ready/Either"`, `"_undetermined": {"Ready/Other": {"routes":["controller","spec"],"why":"y"}, "Ready/Either"`, "matches 0 undetermined rows"},
+		{"non-Ready row in reasons", `"reason":"Stuck","type":"Ready"`, `"reason":"Stuck","type":"Synced"`, `type "Synced" in reasons; reasons holds only Ready rows`},
 		{"listed but not undetermined", `"clearsBy":"undetermined"}`, `"clearsBy":"spec"}`, "listed in _undetermined but clearsBy"},
 	}
 	for _, c := range cases {
