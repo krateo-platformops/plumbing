@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-08 — helm4: requires plumbing v1.136.0, the wait fails fast on ChartDigestNotEnforceable**:
+  `helm4/go.mod` moves from root v1.135.0 to v1.136.0 (#294). Root v1.136.0 adds `ChartDigestNotEnforceable` to the terminal table (36 rows, 25 needing False; tablesDigest `sha256:3786d1c297ab71e4080fce5a4044df13665db6c71ff9215d9959dd6b4e08ebba`). helm4's Krateo status reader calls `conditions.IsTerminalReadyReason`, so BEHAVIOUR: a child at Ready=False/ChartDigestNotEnforceable now reads as Failed and the wait fails fast instead of running to the timeout; at Ready=Unknown it still waits. Test `TestKrateoStatusChartDigestNotEnforceableFailsFast` in `helm4/wait_test.go`; it fails against v1.135.0.
+
 - **2026-12-08 — conditions/registry: core-provider 2.13.164 (test-only)**:
   `conditions/registry/writers/composition-dynamic-controller.json` and `core-provider.json` are refreshed from 2.13.163 to 2.13.164
   (sha256 `671dd702d321b0427a2849cb3d765ee2cc24fae35f2b06a44b3276ac05a611e8` and `744ad6f77ca817019f795814de4cf3da160265e1383587ed75a6a6b26ba12a9c`, recorded in `sources.json`).
