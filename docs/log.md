@@ -22,10 +22,9 @@ timestamp: 2026-08-07T00:00:00Z
   when the definition pins a digest the controller image cannot enforce, or a follower's digest disagrees with its owner's; its
   table has verdict "failed", clearance "indefinite", routes [outside, spec] and no controller route, so it clears only by outside
   action. BEHAVIOUR: helm4's wait and every `IsTerminalReadyReason` caller now fail fast on it under Ready=False instead of running
-  to the timeout; under Unknown it stays non-terminal. Reader before writer: the vendored registry writer files are still the
-  2.13.163 ones. `conditions/ready-reasons-tables.json` regenerated; tablesDigest
+  to the timeout; under Unknown it stays non-terminal. The registry vendors the 2.13.164 writer files in the same PR (see the entry above). `conditions/ready-reasons-tables.json` regenerated; tablesDigest
   `sha256:051c4ccba18f30b7e14c17f20c10ea7c8f1e76ab36463459cbd168f81045926e` becomes
-  `sha256:3786d1c297ab71e4080fce5a4044df13665db6c71ff9215d9959dd6b4e08ebba`. Refs plumbing#291.
+  `sha256:3786d1c297ab71e4080fce5a4044df13665db6c71ff9215d9959dd6b4e08ebba`. Closes plumbing#291.
 
 - **2026-12-07 — conditions/registry: unstructured-runtime v1.50.0 (test-only)**:
   `conditions/registry/writers/unstructured-runtime.json` is refreshed from v1.49.0 to v1.50.0 (sha256 `0b91aa7ee80882204f1726553ae47be0c719f0ea1c7da89249e816307e8b99ed`, recorded in `sources.json`). One row changes: `CreateWithheldByPolicy` becomes undetermined `[metadata, outside]`. It ships together with the runtime fix krateo-platformops/unstructured-runtime#183 (under observe-only, the refusal now retracts once the resource is observed). The registry tests pass unchanged; no behaviour change. Refs plumbing#291.
