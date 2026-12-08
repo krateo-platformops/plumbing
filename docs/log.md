@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-08 — crdgen: condition items declare observedGeneration, as metav1.Condition (#297)**:
+  Every crdgen-generated CRD gains optional `status.conditions[].observedGeneration` (int64, minimum 0), as in `metav1.Condition`. Before, the items did not declare it and the apiserver pruned it on every write, though writers set it. NEW CONSTRAINT path `status.conditions[].observedGeneration` minimum 0. Additive: stored objects cannot carry the field, because it was pruned. `status.observedGeneration` remains the freshness signal, and helm4's wait is unchanged. Test `TestConditionItems_DeclareObservedGeneration` in `crdgen/observedgeneration_test.go`; it fails without the change.
+
 - **2026-12-08 — conditions/registry: the shape check refuses non-Ready rows in `reasons` (test-only)**:
   `checkShape` now reports a violation for any row in a writer file's top-level `reasons` whose `type` is not `Ready`; schema v1 keeps `reasons` to Ready rows and puts other condition types in `_nonReadyRows`. Before, such a row was silently skipped by the consistency and coverage checks (those skips stay as defence in depth). All six vendored writer files already comply. Bite test in `checks_fixtures_test.go`.
 

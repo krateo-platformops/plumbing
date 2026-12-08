@@ -106,3 +106,30 @@ func TestObservedGeneration_Controls(t *testing.T) {
 		t.Errorf("non-managed resource warned: %v", got)
 	}
 }
+
+// #297. The condition items declare observedGeneration as metav1.Condition does, optional.
+func TestConditionItems_DeclareObservedGeneration(t *testing.T) {
+	opts := Options{Group: "x.io", Version: "v1", Kind: "Port", SpecSchema: []byte(ogSpec), Managed: true}
+	crd, _, err := GenerateWithWarnings(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conds, ok := schemaField(crdSchemaRoot(t, crd), "status", "conditions")
+	if !ok {
+		t.Fatal("status.conditions missing")
+	}
+	items := conds["items"].(map[string]any)
+	og, ok := items["properties"].(map[string]any)["observedGeneration"].(map[string]any)
+	if !ok {
+		t.Fatal("status.conditions.items.properties.observedGeneration is not declared")
+	}
+	if og["type"] != "integer" || og["format"] != "int64" || og["minimum"] != float64(0) {
+		t.Fatalf("observedGeneration = %v, want type integer, format int64, minimum 0", og)
+	}
+	req, _ := items["required"].([]any)
+	for _, r := range req {
+		if r == "observedGeneration" {
+			t.Fatalf("observedGeneration must stay optional, required = %v", req)
+		}
+	}
+}
