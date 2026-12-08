@@ -41,9 +41,16 @@ const (
 	// loses nothing: the input contradicts itself.
 	KindDefaultContradictsSchema WarningKind = "DefaultContradictsSchema"
 
-	// KindConventionConflict: a convention field crdgen would declare (status.observedGeneration)
-	// is already declared with another type and was kept (plumbing#82).
+	// Deprecated: no longer emitted since plumbing#298; a non-integer declaration now fails with *ConventionConflictError and an untyped one emits KindConventionReplaced.
+	// It was: a convention field crdgen would declare (status.observedGeneration) is already
+	// declared with another type and was kept (plumbing#82).
 	KindConventionConflict WarningKind = "ConventionConflict"
+
+	// KindConventionReplaced: a convention field crdgen declares (status.observedGeneration) was
+	// present without a type, and crdgen REPLACED it with the convention {type: integer, format:
+	// int64} (plumbing#298). Distinct from KindConventionConflict, which meant the declaration was
+	// kept. Does not lose enforcement.
+	KindConventionReplaced WarningKind = "ConventionReplaced"
 )
 
 // LosesEnforcement reports whether the CRD accepts values the source schema rejects. It is the
@@ -85,4 +92,20 @@ func (e *StrictError) Error() string {
 	}
 	return fmt.Sprintf("Options.Strict: the CRD would not enforce %d restriction(s) the schema states: %s",
 		len(e.Dropped), strings.Join(msgs, "; "))
+}
+
+// ConventionConflictError is returned when a managed resource's status schema declares a convention
+// field with a concrete type other than the convention's (plumbing#298). Today that is only
+// status.observedGeneration, which must be an integer.
+type ConventionConflictError struct {
+	// Path is the CRD path of the field ("status.observedGeneration").
+	Path string
+	// Type is the type the schema declares for it.
+	Type string
+}
+
+func (e *ConventionConflictError) Error() string {
+	return fmt.Sprintf("%s is declared as type %q, but it must be an integer: every Krateo controller "+
+		"writes an int64 generation there, so the CRD would install and then reject every status write "+
+		"(this is a config error in the input schema; rename or drop the field)", e.Path, e.Type)
 }

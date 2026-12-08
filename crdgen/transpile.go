@@ -95,7 +95,11 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 	}
 	statusProps = rootObject(statusProps)
 	if opts.Managed {
-		tr.warnings = append(tr.warnings, mergeConditionedStatus(statusProps)...)
+		ws, err := mergeConditionedStatus(statusProps)
+		tr.warnings = append(tr.warnings, ws...)
+		if err != nil {
+			return nil, tr.warnings, err
+		}
 	}
 
 	crd := tr.assembleCRD(opts, specProps, statusProps)
@@ -1006,27 +1010,34 @@ func boolPtr(b bool) *bool { return &b }
 //
 //	absent                   inject {type: integer, format: int64}
 //	present, type integer    leave it (core-provider declares it itself; no CRD change for it)
-//	present, any other type  KEEP the author's field and WARN: a controller writing the object's
-//	                         int64 generation would be rejected or pruned, which looks exactly like
-//	                         the original symptom while appearing fixed
-func mergeConditionedStatus(status *apiextensionsv1.JSONSchemaProps) []Warning {
+//	present, no type         REPLACE it with {type: integer, format: int64} and warn
+//	                         KindConventionReplaced (plumbing#298)
+//	present, any other type  REFUSE with *ConventionConflictError: every Krateo controller writes an
+//	                         int64 generation there, so the CRD would install and then reject every
+//	                         status write (plumbing#298; was keep-and-warn, #82)
+//
+// Matching is case-sensitive: only the exact key `observedGeneration` under status is affected.
+func mergeConditionedStatus(status *apiextensionsv1.JSONSchemaProps) ([]Warning, error) {
 	if status.Type != "object" {
-		return nil
+		return nil, nil
 	}
 	if status.Properties == nil {
 		status.Properties = map[string]apiextensionsv1.JSONSchemaProps{}
 	}
 	var warnings []Warning
+	conventionOG := apiextensionsv1.JSONSchemaProps{
+		Type: "integer", Format: "int64",
+		Description: "ObservedGeneration is the metadata.generation the controller last reconciled.",
+	}
 	if og, declared := status.Properties["observedGeneration"]; !declared {
-		status.Properties["observedGeneration"] = apiextensionsv1.JSONSchemaProps{
-			Type: "integer", Format: "int64",
-			Description: "ObservedGeneration is the metadata.generation the controller last reconciled.",
-		}
+		status.Properties["observedGeneration"] = conventionOG
+	} else if og.Type == "" {
+		status.Properties["observedGeneration"] = conventionOG
+		warnings = append(warnings, Warning{Path: "status.observedGeneration", Kind: KindConventionReplaced,
+			Message: "the status schema declares it without a type; the untyped declaration was replaced " +
+				"by the convention {type: integer, format: int64}"})
 	} else if og.Type != "integer" {
-		warnings = append(warnings, Warning{Path: "status.observedGeneration", Kind: KindConventionConflict,
-			Message: fmt.Sprintf("the status schema declares it as type %q, not integer; it is kept as "+
-				"declared, so a controller writing the object's generation (an int64) will have that write "+
-				"rejected or pruned", og.Type)})
+		return warnings, &ConventionConflictError{Path: "status.observedGeneration", Type: og.Type}
 	}
 	// Allocated per call, so no two generated CRDs share the Minimum pointer.
 	minOG := 0.0
@@ -1049,7 +1060,7 @@ func mergeConditionedStatus(status *apiextensionsv1.JSONSchemaProps) []Warning {
 			},
 		}},
 	}
-	return warnings
+	return warnings, nil
 }
 
 // assembleCRD builds the CustomResourceDefinition envelope directly from Options (never from Go
