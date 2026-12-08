@@ -228,6 +228,17 @@ func TestKrateoStatusCompositionDefinitionPermanentCausesAreFailed(t *testing.T)
 	}
 }
 
+// TestKrateoStatusChartDigestNotEnforceableFailsFast: ChartDigestNotEnforceable (plumbing v1.136.0,
+// core-provider#846) is terminal only under Ready=False; under Ready=Unknown the wait keeps waiting.
+func TestKrateoStatusChartDigestNotEnforceableFailsFast(t *testing.T) {
+	if got := verdict(t, krateoCR(ready("False", "ChartDigestNotEnforceable"))); got != status.FailedStatus {
+		t.Errorf("Ready=False/ChartDigestNotEnforceable: %s, want Failed", got)
+	}
+	if got := verdict(t, krateoCR(ready("Unknown", "ChartDigestNotEnforceable"))); got != status.InProgressStatus {
+		t.Errorf("Ready=Unknown/ChartDigestNotEnforceable: %s, want InProgress (terminal only under False)", got)
+	}
+}
+
 // TestKrateoStatusChildrenForbiddenIsFailed: ChildrenForbidden (plumbing v1.134.0) is terminal under any
 // non-True status; the cdc writes it as Ready=Unknown.
 func TestKrateoStatusChildrenForbiddenIsFailed(t *testing.T) {
