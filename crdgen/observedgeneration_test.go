@@ -1,9 +1,11 @@
 package crdgen
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -49,7 +51,6 @@ func TestObservedGeneration_TypeAware(t *testing.T) {
 		{"absent: injected as int64", `{"type":"object","properties":{"phase":{"type":"string"}}}`, "integer", "int64", "", false},
 		{"no status schema at all: injected", ``, "integer", "int64", "", false},
 		{"declared integer: left exactly as declared", `{"type":"object","properties":{"observedGeneration":{"type":"integer","description":"authored"}}}`, "integer", "", "authored", false},
-		{"declared string: kept, and warned", `{"type":"object","properties":{"observedGeneration":{"type":"string","description":"vendor field"}}}`, "string", "", "vendor field", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := Options{Group: "x.io", Version: "v1", Kind: "Port", SpecSchema: []byte(ogSpec), Managed: true}
@@ -130,6 +131,95 @@ func TestConditionItems_DeclareObservedGeneration(t *testing.T) {
 	for _, r := range req {
 		if r == "observedGeneration" {
 			t.Fatalf("observedGeneration must stay optional, required = %v", req)
+		}
+	}
+}
+
+// #298. A concrete non-integer status.observedGeneration is refused.
+func TestObservedGeneration_NonIntegerRefused(t *testing.T) {
+	for _, typ := range []string{"string", "boolean", "object"} {
+		opts := Options{Group: "x.io", Version: "v1", Kind: "Port", SpecSchema: []byte(ogSpec), Managed: true,
+			StatusSchema: []byte(`{"type":"object","properties":{"observedGeneration":{"type":"` + typ + `"}}}`)}
+		crd, _, err := GenerateWithWarnings(opts)
+		var ce *ConventionConflictError
+		if !errors.As(err, &ce) {
+			t.Fatalf("%s: want *ConventionConflictError, got %T: %v", typ, err, err)
+		}
+		if crd != nil {
+			t.Errorf("%s: a CRD was returned beside the error", typ)
+		}
+		if ce.Path != "status.observedGeneration" || ce.Type != typ {
+			t.Errorf("%s: error fields = %+v", typ, ce)
+		}
+		if msg := ce.Error(); !strings.Contains(msg, "status.observedGeneration") || !strings.Contains(msg, typ) ||
+			!strings.Contains(msg, "int64") {
+			t.Errorf("%s: message does not name path, type and reason: %s", typ, msg)
+		}
+	}
+}
+
+// #298. An untyped declaration, built directly, is replaced and reported as ConventionReplaced.
+func TestObservedGeneration_UntypedReplaced(t *testing.T) {
+	status := &apiextensionsv1.JSONSchemaProps{Type: "object", Properties: map[string]apiextensionsv1.JSONSchemaProps{
+		"observedGeneration": {Description: "vendor field"},
+	}}
+	ws, err := mergeConditionedStatus(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	og := status.Properties["observedGeneration"]
+	if og.Type != "integer" || og.Format != "int64" {
+		t.Errorf("observedGeneration = %+v, want type integer format int64", og)
+	}
+	if len(ws) != 1 || ws[0].Kind != KindConventionReplaced || ws[0].Path != "status.observedGeneration" {
+		t.Fatalf("warnings = %+v, want exactly one ConventionReplaced at status.observedGeneration", ws)
+	}
+	if ws[0].Kind.LosesEnforcement() {
+		t.Error("ConventionReplaced must not lose enforcement")
+	}
+}
+
+// #298 controls: integer kept silently, absent injected silently, a spec property of the name
+// untouched, and the lowercase spelling an ordinary field.
+func TestObservedGeneration_Rule298(t *testing.T) {
+	gen := func(spec, status string) (map[string]any, []Warning, error) {
+		crd, ws, err := GenerateWithDiagnostics(Options{Group: "x.io", Version: "v1", Kind: "Port",
+			SpecSchema: []byte(spec), StatusSchema: []byte(status), Managed: true})
+		if err != nil {
+			return nil, nil, err
+		}
+		return crdSchemaRoot(t, crd), ws, nil
+	}
+	const noSpec = `{"type":"object"}`
+
+	root, ws, err := gen(noSpec, `{"type":"object","properties":{"observedGeneration":{"type":"integer","description":"authored"}}}`)
+	if f, _ := schemaField(root, "status", "observedGeneration"); err != nil || f["description"] != "authored" || len(ws) != 0 {
+		t.Errorf("integer: err=%v field=%v warnings=%v", err, f, ws)
+	}
+
+	root, ws, err = gen(noSpec, `{"type":"object","properties":{"phase":{"type":"string"}}}`)
+	if f, _ := schemaField(root, "status", "observedGeneration"); err != nil || f["type"] != "integer" || f["format"] != "int64" || len(ws) != 0 {
+		t.Errorf("absent: err=%v field=%v warnings=%v", err, f, ws)
+	}
+
+	root, ws, err = gen(ogSpec, `{"type":"object","properties":{"phase":{"type":"string"}}}`)
+	if f, _ := schemaField(root, "spec", "observedGeneration"); err != nil || f["type"] != "string" || len(ws) != 0 {
+		t.Errorf("spec property: err=%v field=%v warnings=%v", err, f, ws)
+	}
+
+	root, ws, err = gen(noSpec, `{"type":"object","properties":{"observedgeneration":{"type":"string","description":"lower"}}}`)
+	if err != nil {
+		t.Fatalf("lowercase spelling refused: %v", err)
+	}
+	if f, _ := schemaField(root, "status", "observedgeneration"); f["type"] != "string" || f["description"] != "lower" {
+		t.Errorf("lowercase field was changed: %v", f)
+	}
+	if f, _ := schemaField(root, "status", "observedGeneration"); f["type"] != "integer" {
+		t.Errorf("the convention field was not injected beside it: %v", f)
+	}
+	for _, w := range ws {
+		if w.Kind == KindConventionReplaced || w.Kind == KindConventionConflict {
+			t.Errorf("lowercase spelling produced %+v", w)
 		}
 	}
 }

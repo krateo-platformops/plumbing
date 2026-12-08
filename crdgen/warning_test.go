@@ -31,10 +31,6 @@ func TestGenerateWithDiagnostics_Kinds(t *testing.T) {
 		{"optional parent stamped -> parent defaulted",
 			Options{SpecSchema: []byte(`{"type":"object","properties":{"img":{"type":"object","properties":{"tag":{"type":"string","default":"x"}}}}}`)},
 			KindParentDefaulted, "spec.img", false},
-		{"observedGeneration declared as string -> convention conflict",
-			Options{SpecSchema: []byte(`{"type":"object"}`), Managed: true,
-				StatusSchema: []byte(`{"type":"object","properties":{"observedGeneration":{"type":"string"}}}`)},
-			KindConventionConflict, "status.observedGeneration", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.opts.Group, tc.opts.Version, tc.opts.Kind = "x.io", "v1", "K"
@@ -67,7 +63,7 @@ func TestGenerateWithDiagnostics_Kinds(t *testing.T) {
 func TestGenerateWithWarnings_IsTheStringOfTheTypedWarnings(t *testing.T) {
 	opts := Options{Group: "x.io", Version: "v1", Kind: "K", Managed: true,
 		SpecSchema:   []byte(`{"type":"object","properties":{"u":{"type":["string","boolean"]},"img":{"type":"object","properties":{"tag":{"type":"string","default":"x"}}}}}`),
-		StatusSchema: []byte(`{"type":"object","properties":{"observedGeneration":{"type":"string"}}}`)}
+		StatusSchema: []byte(`{"type":"object","properties":{"phase":{"type":"string"}}}`)}
 	_, typed, err1 := GenerateWithDiagnostics(opts)
 	_, plain, err2 := GenerateWithWarnings(opts)
 	if err1 != nil || err2 != nil {
