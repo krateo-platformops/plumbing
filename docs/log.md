@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-08 — crdgen: a non-integer status.observedGeneration is refused, an untyped one replaced (#298, behaviour change)**:
+  BEHAVIOUR CHANGE for crdgen callers, for a managed resource. A concrete non-integer `status.observedGeneration` now fails generation with `*ConventionConflictError` (fields `Path`, `Type`); it was kept, with a `KindConventionConflict` warning, and the CRD then installed but rejected every status write of an int64 generation. An untyped declaration is replaced by `{type: integer, format: int64}` with the new warning kind `KindConventionReplaced` (does not lose enforcement). An integer declaration is kept and an absent one injected, as before. Matching is case-sensitive: only the exact key `observedGeneration` under status. `KindConventionConflict` stays exported but is deprecated and no longer emitted. oasgen-provider and core-provider reviewed it and filter the reserved name before composing, so neither can reach the refusal. Tests in `crdgen/observedgeneration_test.go`; the refusal and replacement tests fail against the old logic.
+
 - **2026-12-08 — crdgen: condition items declare observedGeneration, as metav1.Condition (#297)**:
   Every crdgen-generated CRD gains optional `status.conditions[].observedGeneration` (int64, minimum 0), as in `metav1.Condition`. Before, the items did not declare it and the apiserver pruned it on every write, though writers set it. NEW CONSTRAINT path `status.conditions[].observedGeneration` minimum 0. Additive: stored objects cannot carry the field, because it was pruned. `status.observedGeneration` remains the freshness signal, and helm4's wait is unchanged. Test `TestConditionItems_DeclareObservedGeneration` in `crdgen/observedgeneration_test.go`; it fails without the change.
 
