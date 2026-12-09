@@ -81,6 +81,8 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 	target = withoutKeys(target, classifyStoredJobs(target, target, liveObj).skip)
 	current := target
 
+	// plumbing#302: as Reconcile's 4.75. current and target are the same list here.
+	withoutAggregatedRules(current, target)
 	owned := ownedFieldMasks(current, target)
 	res, err := tw.UpdateThreeWayMerge(current, target, cfg.Force)
 	applyErr, abort := classifyApply(res, err)

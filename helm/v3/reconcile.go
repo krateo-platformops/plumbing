@@ -315,6 +315,11 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 		adopted[infoKey(tinfo)] = true
 	}
 
+	// 4.75. plumbing#302: the control plane owns `rules` of a ClusterRole with an aggregationRule.
+	// Taken out of both lists before anything reads them (owned-field masks, empty-patch skip,
+	// verdicts), so a pass neither writes the render's `rules: []` nor reports it as drift.
+	withoutAggregatedRules(current, target)
+
 	// 4.8. plumbing#155: children the stored manifest records at another apiVersion than the render
 	// emits. Taken here, after the repair (1.5) and the adoption (4.7), so it compares the lists the
 	// merge receives; an adopted entry is the target itself and is never stale.

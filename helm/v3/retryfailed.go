@@ -213,6 +213,9 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 		current = append(current, &adopted)
 	}
 
+	// plumbing#302: as Reconcile's 4.75. After docs was taken, so the record keeps the rendered rules.
+	withoutAggregatedRules(current, target)
+
 	// Before the first write: what is applied, plus what this attempt is about to create. A process
 	// killed in the merge leaves this, so nothing it created is unrecorded.
 	fresh, err := r.renderedDocuments()
