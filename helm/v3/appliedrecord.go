@@ -204,6 +204,10 @@ func (r *upgradeRecord) apply(original, target kube.ResourceList, force bool, up
 		}
 	}
 
+	// plumbing#302: as Reconcile's 4.75. docs and the render's documents are strings taken before this,
+	// so the record keeps the rendered rules.
+	withoutAggregatedRules(current, target)
+
 	fresh, err := r.renderedDocuments()
 	if err != nil {
 		return nil, err
