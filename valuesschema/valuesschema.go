@@ -21,7 +21,9 @@
 //	null / ~                {}                                              untyped (D7: no hints)
 //	bool                    {type: boolean, default}                        D4 default
 //	int, string             {x-kubernetes-int-or-string: true, default}      D5: "25%" and 1 both pass
-//	float                   {default}                                       type: number becomes string in crdgen's caller
+//	float                   {default}                                       untyped, reported. Chosen while core-provider
+//	                                                                        rewrote number to string (before 2.13.169);
+//	                                                                        crdgen keeps number. Typing it changes rules
 //	[]                      {type: array, default}                          items untyped, reported
 //	list of one kind        {type: array, items: <kind>, default}
 //	mixed list              {type: array, items: {}, default}
