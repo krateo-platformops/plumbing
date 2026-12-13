@@ -29,7 +29,7 @@ type Endpoint struct {
 	// It exists because the strict default has a legitimate casualty: an endpoint configured
 	// without a port that redirects to one - an on-prem GHES, or a corporate proxy - is a real
 	// deployment, and helm's own chart getter has carried PassCredentialsAll for that reason since
-	// long before this. Measured on krateo-057: 0 of 3 external targets issue any 3xx, so nothing
+	// long before this. Measured on a test installation: 0 of 3 external targets issue any 3xx, so nothing
 	// there needs it; the field is for the deployment that does.
 	PassCredentialsOnRedirect bool `json:"passCredentialsOnRedirect,omitempty"`
 	// AWS garbage fields for their proprietary authentication header

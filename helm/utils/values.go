@@ -69,7 +69,7 @@ func (v Values) InjectGlobalValues(mg *unstructured.Unstructured, pluralizer plu
 	// MERGED INTO the composition's own spec.global, never assigned over it (#115). Assigning the
 	// map replaced every user key, so a composition setting global.imageRegistry (a property several
 	// generated CRDs expose) rendered against the chart's default registry while its spec said
-	// otherwise, and nothing reported it. On krateo-057, 4 of 85 compositions set it. All four set
+	// otherwise, and nothing reported it. On a test installation, 4 of 85 compositions set it. All four set
 	// it to "", which is why the loss was invisible, and an air-gapped mirror would not have been.
 	//
 	// The injected keys WIN over a user key of the same name: they are the controller's facts about

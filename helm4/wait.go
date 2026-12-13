@@ -152,7 +152,7 @@ var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version:
 // (apiextensions.k8s.io customresourcedefinitions, GET by name, name resolved through the REST mapper; the
 // answer, positive or negative, is cached per GroupVersionKind after the first success). The label is the
 // kind owner's promise that its controller writes observedGeneration or a Ready on EVERY object. A status
-// subresource says nothing of the sort (84 of 263 *.krateo.io CRDs on krateo-057 declare one and have
+// subresource says nothing of the sort (84 of 263 *.krateo.io CRDs on a test installation declare one and have
 // objects with neither field, e.g. every widgets.templates.krateo.io kind), and an object with an empty status
 // does not say whether a controller will fill it. Needs get on customresourcedefinitions.apiextensions.k8s.io,
 // and only for an object with neither field. If the CRD cannot be read the child is InProgress with the error:

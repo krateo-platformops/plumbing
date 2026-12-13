@@ -186,7 +186,7 @@ timestamp: 2026-08-07T00:00:00Z
   are Failed (Helm stops waiting and reports it), any other Ready is in progress; a child with neither
   observedGeneration nor Ready is in progress only when its CRD (read, never inferred from the object) carries the
   label `krateo.io/reports-readiness: "true"` (root plumbing v1.124.0, `conditions.ReportsReadiness`) and ready (kstatus)
-  otherwise: a status subresource is not a promise that a controller reports (84 of 263 *.krateo.io CRDs on krateo-057
+  otherwise: a status subresource is not a promise that a controller reports (84 of 263 *.krateo.io CRDs on a test installation
   declare one), so authn's ServiceAccount and the widgets' Card read ready. Helm 4's
   `hookOnly` waiter returns nil from `WaitForDelete` (kube/statuswait.go), so an uninstall under it, and a
   `before-hook-creation` delete, did not wait; the enforcing kube client now hands out a waiter whose
@@ -199,7 +199,7 @@ timestamp: 2026-08-07T00:00:00Z
 - **2026-12-05 — `conditions.LabelReportsReadiness` (`krateo.io/reports-readiness: "true"`) and `ReportsReadiness`:
   the CRD label by which a kind's owner declares that its controller writes observedGeneration and/or Ready
   (core-provider#734, plumbing#264 review)**: the Helm 4 wait reads an object with neither as in progress only when its
-  CRD carries the label, never from "the CRD has a status subresource" (84 of 263 `*.krateo.io` CRDs on krateo-057
+  CRD carries the label, never from "the CRD has a status subresource" (84 of 263 `*.krateo.io` CRDs on a test installation
   declare one and have live objects without either field). core-provider stamps composition CRDs, oasgen-provider the
   kinds its rest-dynamic-controller reconciles; configuration, widget and RESTAction kinds do not carry it.
 
@@ -646,7 +646,7 @@ RBAC as sets, a top-level empty list) are documented, and the parity test pins e
   failed delete fails the signup so the caller retries; after any other failure the original
   error is kept, joined with the delete's when that fails too. A stale CSR from an earlier version is
   replaced by the existing AlreadyExists path, then deleted.
-- **2026-11-11 — `usernames`: one definition of the rules for authn's usernames**: demo's
+- **2026-11-11 — `usernames`: one definition of the rules for authn's usernames**: a demo installation's
   access-request form (identity-lifecycle) has to refuse the names authn's name guard would
   refuse, at request time. The reserved names and prefixes moved here verbatim from authn's
   guard, with `Check` for a requested username: non-empty, at most 63 characters, already
