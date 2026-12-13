@@ -588,7 +588,7 @@ type UpgradeConfig struct {
 	// (core-provider#461), without writing anything on the steady-state reconciles that change nothing.
 	//
 	// An error ABORTS the reconcile before the revision, returned wrapped (core-provider#526). A helm
-	// operation must not start unrecorded: on krateo-057 a draining controller's record write conflicted
+	// operation must not start unrecorded: on a test installation a draining controller's record write conflicted
 	// with the new pod's status write, the upgrade ran anyway, the drain cancelled it, and the release
 	// sat pending for the full grace with nothing naming who had started it. Aborting is safe on both
 	// paths: a changed desired state (#182) calls it before ANY write, and on the merge path the merge
@@ -605,7 +605,7 @@ type UpgradeConfig struct {
 	// controller whose own chart version is older than its CompositionDefinition's current one is
 	// retiring, and must leave the change to the current version's controller. Without the hold it
 	// upgraded the release with its OLD chart and the NEW values, a combination nobody tests, and was
-	// then killed mid-operation (openstack-as-a-service, nova 0.3.62 -> 0.3.64; krateo-057's
+	// then killed mid-operation (openstack-as-a-service, nova 0.3.62 -> 0.3.64; a test installation's
 	// installer-platform the same day). Falling through to the merge would not hold anything: the
 	// merge applies the request's render.
 	HoldDesiredStateChange bool `json:"-"`

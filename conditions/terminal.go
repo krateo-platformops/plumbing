@@ -152,7 +152,7 @@ func IsTerminalReadyReason(status, reason string) bool {
 // oasgen-provider for the RestDefinition kinds its rest-dynamic-controller reconciles. Configuration kinds
 // (authn's, the oasgen *Configuration kinds) and the widget / RESTAction kinds do NOT carry it. A status
 // subresource is NOT a substitute: CRD authors declare it for reasons unrelated to readiness (measured on
-// krateo-057: 84 of the 263 *.krateo.io CRDs that declare one have live objects with neither field, among
+// a test installation: 84 of the 263 *.krateo.io CRDs that declare one have live objects with neither field, among
 // them every widgets.templates.krateo.io kind), and a wait that read it as "reports readiness" would time
 // out every install that renders a portal widget.
 const (

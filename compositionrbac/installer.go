@@ -69,7 +69,7 @@ func namespaceTerminating(err error) bool {
 // put a Role into a namespace other than its own, and while that namespace terminates the apiserver
 // refuses to create anything in it. Failing on that refusal failed the composition's reconcile on
 // every pass for as long as the namespace terminated, and cascaded through the health rollup to its
-// parents (portal and installer on krateo-057, demo-system deleted by hand). Such objects are now
+// parents (portal and installer on a test installation, demo-system deleted by hand). Such objects are now
 // skipped and RETURNED in the report, so the caller can say so. EVERY OTHER ERROR STILL FAILS: a
 // Role that cannot be created in a namespace that is NOT terminating is a real failure.
 func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {

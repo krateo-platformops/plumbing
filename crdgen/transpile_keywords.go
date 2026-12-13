@@ -216,7 +216,7 @@ func (t *transpiler) emitNot(out *apiextensionsv1.JSONSchemaProps, node *schemas
 	// "*" or "secrets"). The constraint was never expensive; only its CEL translation was.
 	//
 	// plumbing#102: only const/enum were carried, and every other scalar `not` was DROPPED, e.g.
-	// agentgateway-policies 0.2.20's `not: {pattern: ...}` on four sampling fields, unenforced on 057.
+	// agentgateway-policies 0.2.20's `not: {pattern: ...}` on four sampling fields, unenforced on a test installation.
 	// The subschema is built from value validations only (junctorMemberSchema, the same mapping the
 	// main path uses for scalars, plus format), so it holds nothing a junctor forbids and needs no
 	// sanitizing: a mutant that removed a sanitizeJunctorMember call here changed no output.

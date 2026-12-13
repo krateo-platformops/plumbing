@@ -690,7 +690,7 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 	// A deletion helm skipped because the object is kept is still a change to the RELEASE: without
 	// it here, a spec change that only removes kept objects reads Changed false, no revision is ever
 	// written, and the release's recorded values and manifest stay stale forever while every status
-	// reports success (krateo-autopilot on krateo-057, 2026-11-08: four objects dropped from the
+	// reports success (krateo-autopilot on a test installation, 2026-11-08: four objects dropped from the
 	// render, all kept, revision 117 for good). See keptDeletions for why a FAILED deletion is not
 	// counted.
 	keptKeys, notDoneKeys, unknownKeys := pendingDeletions(current, target, res.Deleted, getLive)
@@ -740,7 +740,7 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 // Only the fields in owned are compared: those the stored manifest or the render sets, the only
 // fields helm's three-way merge writes. Any other field that moved between the two reads was moved
 // by another writer, not by this merge, and counting it wrote a helm revision for nothing. On
-// krateo-057 the other writer was each child composition's own controller recording
+// a test installation the other writer was each child composition's own controller recording
 // krateo.io/traceparent-continued as it joined the parent's fresh trace. Every revision re-stamped
 // the children, so they joined again, and the parent wrote a revision every pass after a roll, for
 // as long as one marker landed inside the window (installer-platform, 2026-11-15, ten in a row).

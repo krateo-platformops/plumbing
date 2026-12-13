@@ -21,7 +21,7 @@ import (
 // explanations apart: the retry did not fire (a defect here), or it fired, re-read discovery from
 // the apiserver, and the version was still absent (the apiserver lagging a version just added to a
 // CRD). Both look the same from outside: "no matches for kind", once or twice, then a heal. Measured
-// on krateo-057 on 2026-11-11: core-provider wrote each CRD 6-13s before the miss, on the Upgrade
+// on a test installation on 2026-11-11: core-provider wrote each CRD 6-13s before the miss, on the Upgrade
 // path, which IS covered by the retry.
 type MappingRetry struct {
 	// Operation is the helm operation retried: "install", "upgrade", "uninstall" or "rollback".
