@@ -1,6 +1,7 @@
 package getter
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +31,11 @@ func validateDigest(d string) error {
 // or a .tgz URL, and silently ignoring it would return an unpinned chart to a caller that asked for a
 // pinned one), and a URI that already carries a digest must carry the same one.
 func checkDigestOption(opts GetOptions) error {
+	if opts.ArchiveDigest != "" {
+		if err := validateArchiveDigest(opts.ArchiveDigest); err != nil {
+			return err
+		}
+	}
 	if opts.Digest == "" {
 		return nil
 	}
@@ -44,6 +50,58 @@ func checkDigestOption(opts GetOptions) error {
 		return fmt.Errorf("%w: the uri pins %s and Digest is %s", ErrDigestConflict, uriDigest, opts.Digest)
 	}
 	return nil
+}
+
+// validateArchiveDigest refuses an archive digest that is not sha256:<64 lowercase hex>.
+func validateArchiveDigest(d string) error {
+	if !digestPattern.MatchString(d) {
+		return fmt.Errorf("%w: %w: %q is not sha256:<64 lowercase hex digits>", ErrInvalidArchiveDigest, ErrInvalidDigest, d)
+	}
+	return nil
+}
+
+// verifyArchiveBytes checks that b, the exact bytes about to be returned, hash to want. A no-op when
+// want is empty.
+func verifyArchiveBytes(b []byte, want string) error {
+	if want == "" {
+		return nil
+	}
+	sum := sha256.Sum256(b)
+	got := "sha256:" + hex.EncodeToString(sum[:])
+	if got != want {
+		return &ArchiveDigestMismatchError{Expected: want, Actual: got, What: "chart archive"}
+	}
+	return nil
+}
+
+// verifyArchiveReader reads r whole (bounded by MaxResponseSize), verifies it against
+// opts.ArchiveDigest and returns the bytes as a fresh reader; nothing is returned on mismatch. With no
+// ArchiveDigest r is returned untouched.
+func verifyArchiveReader(r io.Reader, opts GetOptions) (io.Reader, error) {
+	if opts.ArchiveDigest == "" {
+		return r, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(r, MaxResponseSize+1))
+	if c, ok := r.(io.Closer); ok {
+		_ = c.Close()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read chart archive: %w", err)
+	}
+	if int64(len(b)) > MaxResponseSize {
+		return nil, fmt.Errorf("chart archive exceeds %d bytes", MaxResponseSize)
+	}
+	if err := verifyArchiveBytes(b, opts.ArchiveDigest); err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(b), nil
+}
+
+// indexDigestMatches reports whether the repository index's digest for a chart version agrees with
+// the requested archive digest. Helm writes the index digest as bare hex; "sha256:<hex>" is accepted
+// too. Case is NOT folded: an uppercase index digest differs from the (lowercase) request.
+func indexDigestMatches(indexDigest, archiveDigest string) bool {
+	return strings.TrimPrefix(indexDigest, "sha256:") == strings.TrimPrefix(archiveDigest, "sha256:")
 }
 
 // ociRefWithRepo is the uri with opts.Repo appended, as resolveManifest builds the reference.
@@ -167,6 +225,16 @@ func cacheKeyDigest(uri, repo, digest string) string {
 		return k
 	}
 	return k + "\x00digest\x00" + digest
+}
+
+// cacheKeyArchive is cacheKeyDigest plus the requested archive digest; with none it is cacheKeyDigest
+// exactly, so existing entries keep their key.
+func cacheKeyArchive(uri, repo, digest, archive string) string {
+	k := cacheKeyDigest(uri, repo, digest)
+	if archive == "" {
+		return k
+	}
+	return k + "\x00archive\x00" + archive
 }
 
 // Result is what GetResolved returns: the chart and what it resolved to.

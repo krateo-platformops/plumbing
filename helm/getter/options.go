@@ -27,6 +27,12 @@ type GetOptions struct {
 	// by that digest regardless of Version (never by tag), the manifest and the chart layer are
 	// verified against their digests, and a mismatch is ErrDigestMismatch. See WithDigest.
 	Digest string
+	// ArchiveDigest pins the chart .tgz to the sha256 of its bytes (sha256:<64 lowercase hex>), for
+	// every source: http, repository, tgz and OCI (where the chart layer is the .tgz). The bytes
+	// returned to the caller are hashed first; a mismatch returns *ArchiveDigestMismatchError and no
+	// bytes. Independent of Digest (the OCI manifest digest): when both are set both must hold. See
+	// WithArchiveDigest.
+	ArchiveDigest string
 }
 
 type Option func(*GetOptions) error
@@ -109,6 +115,21 @@ func WithVerify(keyringPath string) Option {
 func WithDigest(d string) Option {
 	return func(o *GetOptions) error {
 		o.Digest = d
+		return nil
+	}
+}
+
+// WithArchiveDigest pins the chart archive (.tgz) to d (sha256:<64 lowercase hex>), the sha256 of the
+// archive's bytes, for every source: a direct .tgz URL, a chart repository (the index.yaml digest of
+// the selected version is cross-checked too), a local or embedded tgz, and OCI (the chart layer is
+// the .tgz). The exact bytes returned are hashed before they are returned; a mismatch is
+// *ArchiveDigestMismatchError (errors.Is ErrArchiveDigestMismatch and ErrDigestMismatch) and no bytes.
+// A malformed d is ErrInvalidArchiveDigest (also ErrInvalidDigest). Unlike WithDigest it is valid on
+// every uri; with WithDigest on an OCI chart both are enforced. A cache hit is re-verified against d
+// and a mismatching entry is not served; the cache entry is keyed by d.
+func WithArchiveDigest(d string) Option {
+	return func(o *GetOptions) error {
+		o.ArchiveDigest = d
 		return nil
 	}
 }

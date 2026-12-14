@@ -87,8 +87,8 @@ func getVerified(ctx context.Context, g Getter, o GetOptions, key, cacheVersion 
 		if sc, ok := cachedSigned(o.Cache, key, provKey, nameKey, cacheVersion); ok {
 			// A pinned hit must also re-verify against the pin (pinnedCacheOK); otherwise it is a
 			// miss and the chart is fetched again. Provenance is checked on every hit as before.
-			pinnedOK := true
-			if o.Digest != "" {
+			pinnedOK := verifyArchiveBytes(sc.chart, o.ArchiveDigest) == nil
+			if pinnedOK && o.Digest != "" {
 				man, ok := readCached(o.Cache, manifestSidecarKey(key), cacheVersion, 4<<20)
 				pinnedOK = ok && pinnedCacheOK(man, sc.chart, o.Digest)
 			}
@@ -109,6 +109,11 @@ func getVerified(ctx context.Context, g Getter, o GetOptions, key, cacheVersion 
 		return nil, "", "", fmt.Errorf("failed to get %s: %w", o.URI, err)
 	}
 	if err := verifyProvenance(sc.chart, sc.prov, sc.fileName, o.Keyring); err != nil {
+		return nil, "", "", err
+	}
+	// Both apply: the archive digest is checked on the same bytes the provenance verified (the
+	// getters already enforce it at fetch; this keeps a getter that forgets from slipping through).
+	if err := verifyArchiveBytes(sc.chart, o.ArchiveDigest); err != nil {
 		return nil, "", "", err
 	}
 	if o.Cache != nil {

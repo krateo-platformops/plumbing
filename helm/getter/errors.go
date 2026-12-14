@@ -60,6 +60,17 @@ var (
 	// or chart layer whose bytes do not hash to the digest they were requested (or declared) by.
 	ErrDigestMismatch = errors.New("chart digest mismatch")
 
+	// ErrInvalidArchiveDigest is returned when GetOptions.ArchiveDigest is not sha256:<64 lowercase
+	// hex digits. It also matches ErrInvalidDigest.
+	ErrInvalidArchiveDigest = errors.New("invalid chart archive digest")
+
+	// ErrArchiveDigestMismatch is matched with errors.Is when GetOptions.ArchiveDigest is set and the
+	// chart archive bytes (or the repository index's digest for them) do not hash to it. It also
+	// matches ErrDigestMismatch, so callers that classify digest mismatches see it as one; it is
+	// distinct from the manifest/layer mismatch, which does not match it. Use errors.As to
+	// *ArchiveDigestMismatchError for the expected and actual digests.
+	ErrArchiveDigestMismatch = errors.New("chart archive digest mismatch")
+
 	// ErrDigestUnsupported is returned when GetOptions.Digest is set on a non-OCI uri (chart
 	// repository or .tgz URL), which has no content digest to verify; the digest is refused, not ignored.
 	ErrDigestUnsupported = errors.New("chart digest is supported only for oci:// uris")
@@ -175,4 +186,25 @@ func redactURL(raw string) string {
 	}
 	u.User = nil
 	return u.String()
+}
+
+// ArchiveDigestMismatchError is returned when the chart archive does not match GetOptions.ArchiveDigest.
+// Expected is the digest the caller asked for; Actual is what the bytes hash to, or, when What names
+// the repository index, the digest the index carries.
+type ArchiveDigestMismatchError struct {
+	// Expected is the requested archive digest (sha256:<hex>).
+	Expected string
+	// Actual is the digest the archive bytes hash to (or the index's digest, see What).
+	Actual string
+	// What says what was compared: "chart archive" or "index.yaml digest".
+	What string
+}
+
+func (e *ArchiveDigestMismatchError) Error() string {
+	return fmt.Sprintf("%s: %s is %s, want %s", ErrArchiveDigestMismatch, e.What, e.Actual, e.Expected)
+}
+
+// Is makes the error match ErrArchiveDigestMismatch and, as the same family, ErrDigestMismatch.
+func (e *ArchiveDigestMismatchError) Is(target error) bool {
+	return target == ErrArchiveDigestMismatch || target == ErrDigestMismatch
 }
