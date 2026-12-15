@@ -6,6 +6,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
+	"k8s.io/client-go/openapi"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
@@ -17,6 +18,9 @@ type RESTClientGetter struct {
 	kubeConfig    []byte
 	restConfig    *rest.Config
 	cachedClients *CachedClients
+	// openAPIStore is the fallback store used when cachedClients carries none (a client built
+	// without WithCachedClients/WithCRDInformer). nil disables the OpenAPI v3 document cache.
+	openAPIStore *openAPIV3Store
 
 	opts []RESTClientOption
 }
@@ -71,6 +75,9 @@ func (c *RESTClientGetter) ToRESTConfig() (*rest.Config, error) {
 // ToDiscoveryClient returns a CachedDiscoveryInterface that can be used as a discovery client.
 func (c *RESTClientGetter) ToDiscoveryClient() (discovery.CachedDiscoveryInterface, error) {
 	if c.cachedClients != nil && c.cachedClients.discoveryClient != nil {
+		if c.cachedClients.openAPI != nil {
+			return &openAPIDiscovery{CachedDiscoveryInterface: c.cachedClients.discoveryClient, openapi: c.cachedClients.openAPI}, nil
+		}
 		return c.cachedClients.discoveryClient, nil
 	}
 
@@ -84,7 +91,11 @@ func (c *RESTClientGetter) ToDiscoveryClient() (discovery.CachedDiscoveryInterfa
 	}
 
 	discoveryClient, _ := discovery.NewDiscoveryClientForConfig(config)
-	return memory.NewMemCacheClient(discoveryClient), nil
+	cached := memory.NewMemCacheClient(discoveryClient)
+	if c.openAPIStore != nil && discoveryClient != nil {
+		return &openAPIDiscovery{CachedDiscoveryInterface: cached, openapi: c.openAPIStore.view(discoveryClient.OpenAPIV3())}, nil
+	}
+	return cached, nil
 }
 
 func (c *RESTClientGetter) ToRESTMapper() (meta.RESTMapper, error) {
@@ -125,6 +136,10 @@ func (c *RESTClientGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig {
 type CachedClients struct {
 	mapper          *restmapper.DeferredDiscoveryRESTMapper
 	discoveryClient discovery.CachedDiscoveryInterface
+	// openAPI serves the OpenAPI v3 documents helm's strict validation asks for from a store that
+	// outlives every pass (see openAPIV3Store): the root document is re-read per Paths() call, a
+	// GroupVersion document is fetched again only when its hash changed.
+	openAPI openapi.Client
 }
 
 // NewCachedClients creates a new CachedClients instance from a REST config.
@@ -139,5 +154,6 @@ func NewCachedClients(cfg *rest.Config) (CachedClients, error) {
 	return CachedClients{
 		mapper:          mapper,
 		discoveryClient: cachedDiscovery,
+		openAPI:         newOpenAPIV3Store().view(discoveryClient.OpenAPIV3()),
 	}, nil
 }

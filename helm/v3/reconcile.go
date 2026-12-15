@@ -194,7 +194,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	if err != nil {
 		return nil, fmt.Errorf("reconcile: building current resource list: %w", err)
 	}
-	target, err := kc.Build(strings.NewReader(targetManifest), true)
+	target, err := buildTargetResources(kc, targetManifest)
 	if err != nil {
 		return nil, fmt.Errorf("reconcile: building target resource list: %w", err)
 	}
@@ -1580,4 +1580,12 @@ func infoKeys(list kube.ResourceList) []string {
 		out = append(out, infoKey(info))
 	}
 	return out
+}
+
+// buildTargetResources builds Reconcile's target resource list WITH helm's strict validation
+// (validate=true): unknown fields and kinds the published schema does not describe are refused
+// here. The OpenAPI v3 documents that validation needs come from the long-lived store behind the
+// action configuration's discovery client (see openAPIV3Store), not from a download per pass.
+func buildTargetResources(kc kube.Interface, targetManifest string) (kube.ResourceList, error) {
+	return kc.Build(strings.NewReader(targetManifest), true)
 }
