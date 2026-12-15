@@ -37,7 +37,10 @@ const (
 // u is an issued username, so it starts with [a-z0-9] (endpoints.ExactSecretName
 // accepts no other), and so does p. The algorithm and the bound are frozen:
 // a change would label one person's new Secret differently from their old one,
-// so it needs a versioned migration planned with the tenant-policy owner.
+// so it needs a versioned migration planned with the tenant-policy owner and
+// the identity-lifecycle owner: identity lifecycle finds a person's per-user
+// objects by the label identity.krateo.io/user, whose value is Bounded(u, 56)
+// (authn's sign-in times use it too).
 //
 // maxLen must be at least BoundedMinLen and at most 63; Bounded panics
 // otherwise, since the caller's constant is wrong.
