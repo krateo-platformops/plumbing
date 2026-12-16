@@ -61,7 +61,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 	// for the CRD: only a default that reaches it can fail generation.
 	specCheck := checkDefaults("spec schema", opts.SpecSchema, specSchema)
 
-	tr := &transpiler{refs: map[string]*schemas.Type{}, carried: map[*apiextensionsv1.JSON]*schemas.Type{}}
+	tr := &transpiler{refs: map[string]*schemas.Type{}, carried: map[*apiextensionsv1.JSON]*schemas.Type{}, target: target}
 	tr.collectRefs(specSchema)
 
 	specProps := rootObject(tr.transpile((*schemas.Type)(specSchema.ObjectAsType), "spec", map[string]bool{}))
@@ -88,7 +88,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 			return nil, tr.warnings, fmt.Errorf("parsing status schema: %w", err)
 		}
 		statusCheck = checkDefaults("status schema", opts.StatusSchema, statusSchema)
-		st := &transpiler{refs: map[string]*schemas.Type{}, carried: tr.carried}
+		st := &transpiler{refs: map[string]*schemas.Type{}, carried: tr.carried, target: target}
 		st.collectRefs(statusSchema)
 		statusProps = st.transpile((*schemas.Type)(statusSchema.ObjectAsType), "status", map[string]bool{})
 		tr.warnings = append(tr.warnings, st.warnings...)
@@ -178,6 +178,11 @@ type transpiler struct {
 	// carried maps each default copyDefault put into the CRD to the input node it came from, by the
 	// identity of the *JSON it allocated (plumbing#36: only a default that survives can fail).
 	carried map[*apiextensionsv1.JSON]*schemas.Type
+	// target is the Kubernetes version a hoisted allOf rule is compiled for (plumbing#312).
+	target celTarget
+	// warnedCEL records the input nodes whose authored rules were already reported as not carried,
+	// so a node reached through two walks (the allOf base copy, a member transpiled twice) warns once.
+	warnedCEL map[*schemas.Type]bool
 }
 
 // collectRefs builds the $defs table keyed by full JSON pointer. It indexes $defs at EVERY nesting
@@ -322,6 +327,9 @@ func (t *transpiler) transpile(node *schemas.Type, path string, stack map[string
 	if node.Description != "" {
 		out.Description = node.Description
 	}
+
+	// Authored CEL under a branch that cannot be hoisted is reported before anything is built from it.
+	t.warnUncarriedCEL(node, path)
 
 	// allOf: deep-merge members onto the base node.
 	if len(node.AllOf) > 0 {
@@ -487,8 +495,67 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 	}
 }
 
-// transpileAllOf deep-merges allOf members (and the base node's own keywords) into one object.
+// transpileAllOf deep-merges allOf members (and the base node's own keywords) into one object, then
+// carries the CEL rules (plumbing#312): the base node's own as authored, then each unconditional
+// member's, in member order, hoisted onto the merged node. A member applies to the same value as its
+// parent, so a rule on the member means exactly the same on the parent. A hoisted rule that the
+// target's CEL environment refuses is reported as ConstraintDropped, never lost silently.
 func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[string]bool) *apiextensionsv1.JSONSchemaProps {
+	var own []apiextensionsv1.ValidationRule
+	type hoist struct {
+		member int
+		rule   apiextensionsv1.ValidationRule
+	}
+	var hoisted []hoist
+	out := t.mergeAllOf(node, path, stack, func(member int, rules []apiextensionsv1.ValidationRule) {
+		if member < 0 {
+			own = append(own, rules...)
+			return
+		}
+		for _, r := range rules {
+			hoisted = append(hoisted, hoist{member, r})
+		}
+	})
+	out.XValidations = append(out.XValidations, own...)
+	for _, h := range hoisted {
+		probe := *out
+		probe.XValidations = []apiextensionsv1.ValidationRule{h.rule}
+		if err := t.target.checkRule(&probe); err != nil {
+			t.warn(path, KindConstraintDropped, fmt.Sprintf(
+				"x-kubernetes-validations rule %q in allOf/%d cannot be hoisted onto its parent: %v -> dropped", h.rule.Rule, h.member, err))
+			continue
+		}
+		out.XValidations = append(out.XValidations, h.rule)
+	}
+	return out
+}
+
+// authoredRules is the x-kubernetes-validations the input states on n, or on the $ref target n points at.
+func (t *transpiler) authoredRules(n *schemas.Type) []schemas.ValidationRule {
+	for i := 0; i < 8 && n != nil; i++ {
+		if len(n.XValidations) > 0 {
+			return n.XValidations
+		}
+		if n.Ref == "" {
+			return nil
+		}
+		n = t.refs[normalizeRefPointer(n.Ref)]
+	}
+	return nil
+}
+
+func hasRule(rs []apiextensionsv1.ValidationRule, rule string) bool {
+	for _, r := range rs {
+		if r.Rule == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeAllOf is the structural merge; rules reports each contributor's x-kubernetes-validations
+// (member -1 is the base node itself).
+func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[string]bool, rules func(member int, r []apiextensionsv1.ValidationRule)) *apiextensionsv1.JSONSchemaProps {
 	merged := &apiextensionsv1.JSONSchemaProps{Type: "object", Properties: map[string]apiextensionsv1.JSONSchemaProps{}}
 	reqSet := map[string]bool{}
 	// Whether any member requires an object. Without one the merge has no object structure to hold,
@@ -496,13 +563,24 @@ func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[s
 	// (plumbing#186), so the result is any value instead.
 	sawObject := false
 
-	absorb := func(n *schemas.Type) {
+	absorb := func(member int, n *schemas.Type) {
 		if n == nil {
 			return
 		}
 		sub := t.transpile(n, path, stack)
 		if sub == nil {
 			return
+		}
+		// An untyped node (a member that only constrains: {required: [...]}, {x-kubernetes-validations: ...})
+		// is built without its extensions, so its authored rules are read from the input as well.
+		rs := sub.XValidations
+		for _, r := range t.authoredRules(n) {
+			if !hasRule(rs, r.Rule) {
+				rs = append(rs[:len(rs):len(rs)], toValidationRule(r))
+			}
+		}
+		if len(rs) > 0 {
+			rules(member, rs)
 		}
 		if sub.Type != "" && sub.Type != "object" {
 			// non-object member in an allOf we can't structurally merge — widen.
@@ -528,9 +606,9 @@ func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[s
 
 	base := *node
 	base.AllOf = nil
-	absorb(&base)
-	for _, m := range node.AllOf {
-		absorb(m)
+	absorb(-1, &base)
+	for i, m := range node.AllOf {
+		absorb(i, m)
 	}
 
 	if !sawObject && len(merged.Properties) == 0 && len(reqSet) == 0 {

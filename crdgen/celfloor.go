@@ -3,6 +3,7 @@ package crdgen
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
@@ -228,4 +229,23 @@ func (t celTarget) refusal(ti *validation.CELTypeInfo, rule, detail string) stri
 		}
 	}
 	return msg
+}
+
+// checkRule compiles the rules of one node, alone, in the environment of the target and reports the
+// first refusal. It is the celFloorErrors question asked of a node that is not in a CRD yet: the node
+// is its own root, which is exact for a rule on `self`, the only thing a rule can address (plumbing#312).
+func (t celTarget) checkRule(node *apiextensionsv1.JSONSchemaProps) error {
+	var internal apiextensions.JSONSchemaProps
+	if err := apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(node, &internal, nil); err != nil {
+		return fmt.Errorf("cannot check this rule against Kubernetes %s: %w", t.kube, err)
+	}
+	errs := celFloorErrors(&internal, field.NewPath("self"), t)
+	if len(errs) == 0 {
+		return nil
+	}
+	msgs := make([]string, 0, len(errs))
+	for _, e := range errs {
+		msgs = append(msgs, e.ErrorBody())
+	}
+	return fmt.Errorf("%s", strings.Join(msgs, "; "))
 }

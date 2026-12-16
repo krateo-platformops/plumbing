@@ -227,6 +227,14 @@ Every object node that has `properties` or an `additionalProperties` schema is e
 ### 7.5 Composition (`allOf` / `oneOf` / `anyOf`)
 - **`allOf`**: deep-merge member schemas (properties union, `required` union, keyword intersection
   with conflict → widen). This is what `schemas.AllOf` intends today, done on the inlined tree.
+  CEL (`x-kubernetes-validations`) beside or inside an `allOf` (plumbing#312): the node's own rules
+  are carried as authored whatever junctors sit beside them; the rules of each unconditional member
+  (it constrains the same value as its parent) are hoisted onto the parent in member order, after the
+  parent's own, and compiled alone with the celfloor check, a rule it refuses is a `ConstraintDropped`
+  naming the path and the rule. Authored CEL inside `if`/`then`/`else`, `anyOf`, `oneOf` or `not`
+  cannot be carried with the same meaning and is never hoisted: one `ConstraintDropped` per rule,
+  `x-kubernetes-validations rule "<rule>" at <path>/<json pointer> is inside if/then/else, anyOf, oneOf
+  or not and cannot be carried with the same meaning -> dropped`.
 - **`oneOf`/`anyOf`**: Kubernetes structural schemas allow `anyOf`/`oneOf` **only under narrow
   rules** (no `type`/`properties`/etc. that would make the node non-structural at the same level).
   - If members differ only by value constraints (same shape) → keep as `anyOf`/`oneOf` of

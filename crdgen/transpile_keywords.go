@@ -751,3 +751,86 @@ func sortedStrings(s []string) []string {
 	sort.Strings(c)
 	return c
 }
+
+// warnUncarriedCEL reports every authored x-kubernetes-validations rule under node's if/then/else,
+// anyOf, oneOf and not (plumbing#312). A rule there holds only on some branch, or only when the
+// subschema does not match, so hoisting it onto node would change its meaning; none of those
+// keywords can hold it in a CRD (the apiserver refuses rules under them, and junctorMemberSchema
+// strips them). The rule is therefore not carried, and not carrying it is never silent: one
+// ConstraintDropped per rule, naming the input path and the rule text.
+func (t *transpiler) warnUncarriedCEL(node *schemas.Type, path string) {
+	type branch struct {
+		ptr string
+		n   *schemas.Type
+	}
+	var roots []branch
+	roots = append(roots, branch{"/if", node.If}, branch{"/then", node.Then}, branch{"/else", node.Else}, branch{"/not", node.Not})
+	for i, m := range node.AnyOf {
+		roots = append(roots, branch{fmt.Sprintf("/anyOf/%d", i), m})
+	}
+	for i, m := range node.OneOf {
+		roots = append(roots, branch{fmt.Sprintf("/oneOf/%d", i), m})
+	}
+	seen := map[*schemas.Type]bool{}
+	var walk func(n *schemas.Type, ptr string)
+	walk = func(n *schemas.Type, ptr string) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		if !t.warnedCEL[n] && len(n.XValidations) > 0 {
+			if t.warnedCEL == nil {
+				t.warnedCEL = map[*schemas.Type]bool{}
+			}
+			t.warnedCEL[n] = true
+			for _, r := range n.XValidations {
+				t.warn(path, KindConstraintDropped, fmt.Sprintf(
+					"x-kubernetes-validations rule %q at %s%s is inside if/then/else, anyOf, oneOf or not and cannot be carried with the same meaning -> dropped",
+					r.Rule, path, ptr))
+			}
+		}
+		if n.Ref != "" {
+			walk(t.refs[normalizeRefPointer(n.Ref)], ptr+"/$ref")
+		}
+		names := make([]string, 0, len(n.Properties))
+		for k := range n.Properties {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			walk(n.Properties[k], ptr+"/properties/"+k)
+		}
+		names = names[:0]
+		for k := range n.PatternProperties {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			walk(n.PatternProperties[k], ptr+"/patternProperties/"+k)
+		}
+		walk(n.Items, ptr+"/items")
+		walk(n.AdditionalItems, ptr+"/additionalItems")
+		if n.AdditionalProperties != nil {
+			walk(n.AdditionalProperties.Type, ptr+"/additionalProperties")
+		}
+		for i, m := range n.PrefixItems {
+			walk(m, fmt.Sprintf("%s/prefixItems/%d", ptr, i))
+		}
+		for i, m := range n.AllOf {
+			walk(m, fmt.Sprintf("%s/allOf/%d", ptr, i))
+		}
+		for i, m := range n.AnyOf {
+			walk(m, fmt.Sprintf("%s/anyOf/%d", ptr, i))
+		}
+		for i, m := range n.OneOf {
+			walk(m, fmt.Sprintf("%s/oneOf/%d", ptr, i))
+		}
+		walk(n.Not, ptr+"/not")
+		walk(n.If, ptr+"/if")
+		walk(n.Then, ptr+"/then")
+		walk(n.Else, ptr+"/else")
+	}
+	for _, b := range roots {
+		walk(b.n, b.ptr)
+	}
+}
