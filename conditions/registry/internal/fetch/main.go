@@ -1,6 +1,6 @@
 // Command fetch refreshes the registry's writer files from the sources recorded in sources.json.
 //
-// For each entry it downloads https://raw.githubusercontent.com/<repo>/<tag>/<path>, writes the
+// For each entry it downloads https://raw.githubusercontent.com/<repo>/<tag or commit>/<path>, writes the
 // bytes unchanged to writers/<writer>.json and records their sha256 in sources.json. It is the
 // only part of the registry that uses the network; the tests never do.
 package main
@@ -23,9 +23,23 @@ import (
 type source struct {
 	Writer string `json:"writer"`
 	Repo   string `json:"repo"`
-	Tag    string `json:"tag"`
+	Tag    string `json:"tag,omitempty"`
+	Commit string `json:"commit,omitempty"`
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
+}
+
+// ref is the tag or the commit, whichever is set; exactly one must be.
+func (s source) ref() (string, error) {
+	switch {
+	case s.Tag != "" && s.Commit != "":
+		return "", fmt.Errorf("both tag and commit are set")
+	case s.Tag != "":
+		return s.Tag, nil
+	case s.Commit != "":
+		return s.Commit, nil
+	}
+	return "", fmt.Errorf("neither tag nor commit is set")
 }
 
 func main() {
@@ -56,7 +70,11 @@ func run(dir string) error {
 	client := dialguard.Client(30 * time.Second)
 	for i := range srcs {
 		s := &srcs[i]
-		body, err := get(client, fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", s.Repo, s.Tag, s.Path))
+		ref, err := s.ref()
+		if err != nil {
+			return fmt.Errorf("%s: %w", s.Writer, err)
+		}
+		body, err := get(client, fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", s.Repo, ref, s.Path))
 		if err != nil {
 			return fmt.Errorf("%s: %w", s.Writer, err)
 		}
@@ -65,7 +83,7 @@ func run(dir string) error {
 		if err := root.WriteFile(path.Join("writers", s.Writer+".json"), body, 0o600); err != nil {
 			return err
 		}
-		fmt.Printf("%s %s@%s %s\n", s.Writer, s.Repo, s.Tag, s.SHA256)
+		fmt.Printf("%s %s@%s %s\n", s.Writer, s.Repo, ref, s.SHA256)
 	}
 	out, err := json.MarshalIndent(srcs, "", "  ")
 	if err != nil {

@@ -9,6 +9,10 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-16 — conditions: CompositionCRDTooLarge is terminal when False (behaviour change)**:
+  `CompositionCRDTooLarge` joins `terminalReadyReasons` with NeedsFalse true (37 rows, 26 needing False, 11 any non-True status).
+  core-provider (unreleased, core-provider#880, PR #938) writes it on CompositionDefinitions as Ready=False when the CRD generated from the chart's `values.schema.json` exceeds the write budget; its table has verdict "failed", clearance "indefinite", so it clears only by shrinking the schema or deleting the definition. BEHAVIOUR: helm4's wait and every `IsTerminalReadyReason` caller fail fast on it under Ready=False; under Unknown it stays non-terminal. `conditions/ready-reasons-tables.json` regenerated; tablesDigest `sha256:3786d1c297ab71e4080fce5a4044df13665db6c71ff9215d9959dd6b4e08ebba` becomes `sha256:8280556a23f6632d919f36f4aea79ea087484700c1ef5adc6a48a15157be964c`. No release carries the row yet, so `conditions/registry/sources.json` pins the core-provider CD writer file at core-provider commit `a912b02366255ba26f5171dba304801ed0361eac` (sha256 `8dd8eb9c084c153ef38ee611b116e32cfde0786e03662741cc9670ddca47fcc3`) through the new `commit` field (exclusive with `tag`, 40 lowercase hex; the shape check refuses both, neither and a malformed SHA). Temporary: re-pin to the first core-provider tag carrying that commit with the same sha256. Only one row moved against the vendored 2.13.164 copy: the new `Ready/False/CompositionCRDTooLarge` (undetermined `[outside, spec]`).
+
 - **2026-12-08 — conditions/registry: rest-dynamic-controller writer file refreshed to oasgen-provider 1.12.0 (test data only)**:
   `conditions/registry/writers/rest-dynamic-controller.json` moves from oasgen-provider 1.9.0 to 1.12.0 via `go generate` (sha256 `b6920b587e7d3b6e012a8d12f896f54c565bcd1d7b30852f366a92d55d7fe490`). Ready rows unchanged (16); `_undetermined` unchanged (11). Two new non-Ready rows: `RequestBodyAddressable/False/SpecFieldNotSendable` and `UpdateBodyComplete/False/UpdateBodyFieldsUnsendable` (both clearsBy spec). The conditions tables do not move.
 

@@ -92,6 +92,12 @@ var terminalReadyReasons = []TerminalReason{
 	// by rolling the image, dropping or aligning the digest, or deleting the owner (outside or spec). Core-provider's
 	// table has it as verdict "failed", clearance "indefinite", the same class as ChartDigestMismatch.
 	{"ChartDigestNotEnforceable", true},
+	// CompositionCRDTooLarge: written by core-provider's CompositionDefinition controller as Ready=False (core-provider#880,
+	// core-provider unreleased). The CRD generated from the chart's values.schema.json would exceed the write budget below
+	// the store's request limit, so it is never applied. Permanent: nothing clears it on its own; the chart's
+	// values.schema.json must shrink (and the definition point at that version) or the definition must be deleted.
+	// Core-provider's table has it as verdict "failed", clearance "indefinite". Terminal only under Ready=False; not deliberate.
+	{"CompositionCRDTooLarge", true},
 	// Not in the cdc's krateoEval: written by provider-runtime as Ready=False when the krateo.io/management-policy
 	// (ManagementPolicyInvalid) or krateo.io/deletion-policy (DeletionPolicyInvalid) annotation does not parse. The
 	// controller refuses to act until a person fixes the annotation, so a wait is waiting for nothing. It clears by
