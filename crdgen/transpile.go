@@ -61,7 +61,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 	// for the CRD: only a default that reaches it can fail generation.
 	specCheck := checkDefaults("spec schema", opts.SpecSchema, specSchema)
 
-	tr := &transpiler{refs: map[string]*schemas.Type{}, carried: map[*apiextensionsv1.JSON]*schemas.Type{}}
+	tr := &transpiler{refs: map[string]*schemas.Type{}, carried: map[*apiextensionsv1.JSON]*schemas.Type{}, target: target, hoisted: map[hoistKey]bool{}}
 	tr.collectRefs(specSchema)
 
 	specProps := rootObject(tr.transpile((*schemas.Type)(specSchema.ObjectAsType), "spec", map[string]bool{}))
@@ -88,7 +88,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 			return nil, tr.warnings, fmt.Errorf("parsing status schema: %w", err)
 		}
 		statusCheck = checkDefaults("status schema", opts.StatusSchema, statusSchema)
-		st := &transpiler{refs: map[string]*schemas.Type{}, carried: tr.carried}
+		st := &transpiler{refs: map[string]*schemas.Type{}, carried: tr.carried, target: target, hoisted: tr.hoisted}
 		st.collectRefs(statusSchema)
 		statusProps = st.transpile((*schemas.Type)(statusSchema.ObjectAsType), "status", map[string]bool{})
 		tr.warnings = append(tr.warnings, st.warnings...)
@@ -160,7 +160,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 		}
 	}
 
-	if err := validateCRD(crd, target); err != nil {
+	if err := tr.validateDroppingHoisted(crd, target); err != nil {
 		return nil, tr.warnings, fmt.Errorf("generated CRD failed the apiserver's own validation (%s): %w",
 			refusalAttribution(verdicts...), err)
 	}
@@ -178,6 +178,23 @@ type transpiler struct {
 	// carried maps each default copyDefault put into the CRD to the input node it came from, by the
 	// identity of the *JSON it allocated (plumbing#36: only a default that survives can fail).
 	carried map[*apiextensionsv1.JSON]*schemas.Type
+	// target is the Kubernetes version a hoisted allOf rule is compiled for (plumbing#312).
+	target celTarget
+	// warnedCEL records the input nodes whose authored rules were already reported as not carried,
+	// so a node reached through two walks (the allOf base copy, a member transpiled twice) warns once.
+	warnedCEL map[celSite]bool
+	// hoisted is every rule hoisted from an allOf member, keyed by the input path of the node it was
+	// hoisted onto. The apiserver prices a rule at its position in the CRD, which the hoist check
+	// cannot see, so validateDroppingHoisted removes the ones it refuses (plumbing#312).
+	hoisted map[hoistKey]bool
+}
+
+type hoistKey struct{ path, rule string }
+
+// celSite is an input node reached at one path: the unit a not-carried warning is deduped on.
+type celSite struct {
+	n    *schemas.Type
+	path string
 }
 
 // collectRefs builds the $defs table keyed by full JSON pointer. It indexes $defs at EVERY nesting
@@ -322,6 +339,9 @@ func (t *transpiler) transpile(node *schemas.Type, path string, stack map[string
 	if node.Description != "" {
 		out.Description = node.Description
 	}
+
+	// Authored CEL under a branch that cannot be hoisted is reported before anything is built from it.
+	t.warnUncarriedCEL(node, path)
 
 	// allOf: deep-merge members onto the base node.
 	if len(node.AllOf) > 0 {
@@ -487,8 +507,73 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 	}
 }
 
-// transpileAllOf deep-merges allOf members (and the base node's own keywords) into one object.
+// transpileAllOf deep-merges allOf members (and the base node's own keywords) into one object, then
+// carries the CEL rules (plumbing#312): the base node's own as authored, then each unconditional
+// member's, in member order, hoisted onto the merged node. A member applies to the same value as its
+// parent, so a rule on the member means exactly the same on the parent. A hoisted rule that the
+// target's CEL environment refuses is reported as ConstraintDropped, never lost silently.
 func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[string]bool) *apiextensionsv1.JSONSchemaProps {
+	var own []apiextensionsv1.ValidationRule
+	type hoist struct {
+		member int
+		rule   apiextensionsv1.ValidationRule
+	}
+	var hoisted []hoist
+	out := t.mergeAllOf(node, path, stack, func(member int, rules []apiextensionsv1.ValidationRule) {
+		if member < 0 {
+			own = append(own, rules...)
+			return
+		}
+		for _, r := range rules {
+			hoisted = append(hoisted, hoist{member, r})
+		}
+	})
+	out.XValidations = append(out.XValidations, own...)
+	for _, h := range hoisted {
+		if hasRule(out.XValidations, h.rule.Rule) {
+			continue // the parent already states it (own or an earlier member's): carried once
+		}
+		probe := *out
+		probe.XValidations = []apiextensionsv1.ValidationRule{h.rule}
+		if err := t.target.checkRule(&probe); err != nil {
+			t.warn(path, KindConstraintDropped, fmt.Sprintf(
+				"x-kubernetes-validations rule %q in allOf/%d cannot be hoisted onto its parent: %v -> dropped", h.rule.Rule, h.member, err))
+			continue
+		}
+		out.XValidations = append(out.XValidations, h.rule)
+		if t.hoisted != nil {
+			t.hoisted[hoistKey{path, h.rule.Rule}] = true
+		}
+	}
+	return out
+}
+
+// authoredRules is the x-kubernetes-validations the input states on n, or on the $ref target n points at.
+func (t *transpiler) authoredRules(n *schemas.Type) []schemas.ValidationRule {
+	for i := 0; i < 8 && n != nil; i++ {
+		if len(n.XValidations) > 0 {
+			return n.XValidations
+		}
+		if n.Ref == "" {
+			return nil
+		}
+		n = t.refs[normalizeRefPointer(n.Ref)]
+	}
+	return nil
+}
+
+func hasRule(rs []apiextensionsv1.ValidationRule, rule string) bool {
+	for _, r := range rs {
+		if r.Rule == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeAllOf is the structural merge; rules reports each contributor's x-kubernetes-validations
+// (member -1 is the base node itself).
+func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[string]bool, rules func(member int, r []apiextensionsv1.ValidationRule)) *apiextensionsv1.JSONSchemaProps {
 	merged := &apiextensionsv1.JSONSchemaProps{Type: "object", Properties: map[string]apiextensionsv1.JSONSchemaProps{}}
 	reqSet := map[string]bool{}
 	// Whether any member requires an object. Without one the merge has no object structure to hold,
@@ -496,13 +581,24 @@ func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[s
 	// (plumbing#186), so the result is any value instead.
 	sawObject := false
 
-	absorb := func(n *schemas.Type) {
+	absorb := func(member int, n *schemas.Type) {
 		if n == nil {
 			return
 		}
 		sub := t.transpile(n, path, stack)
 		if sub == nil {
 			return
+		}
+		// An untyped node (a member that only constrains: {required: [...]}, {x-kubernetes-validations: ...})
+		// is built without its extensions, so its authored rules are read from the input as well.
+		rs := sub.XValidations
+		for _, r := range t.authoredRules(n) {
+			if !hasRule(rs, r.Rule) {
+				rs = append(rs[:len(rs):len(rs)], toValidationRule(r))
+			}
+		}
+		if len(rs) > 0 {
+			rules(member, rs)
 		}
 		if sub.Type != "" && sub.Type != "object" {
 			// non-object member in an allOf we can't structurally merge — widen.
@@ -528,9 +624,9 @@ func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[s
 
 	base := *node
 	base.AllOf = nil
-	absorb(&base)
-	for _, m := range node.AllOf {
-		absorb(m)
+	absorb(-1, &base)
+	for i, m := range node.AllOf {
+		absorb(i, m)
 	}
 
 	if !sawObject && len(merged.Properties) == 0 && len(reqSet) == 0 {
@@ -1119,12 +1215,33 @@ func (t *transpiler) assembleCRD(opts Options, specProps, statusProps *apiextens
 // that is: checkDefaults has already ruled out the input's own contradictory defaults, and
 // refusalAttribution says so (plumbing#36).
 func validateCRD(v1crd *apiextensionsv1.CustomResourceDefinition, target celTarget) error {
+	errs, err := crdErrors(v1crd, target)
+	if err != nil {
+		return err
+	}
+	return joinCRDErrors(errs)
+}
+
+func joinCRDErrors(errs field.ErrorList) error {
+	if len(errs) > 0 {
+		msgs := make([]string, 0, len(errs))
+		for _, e := range errs {
+			msgs = append(msgs, e.Error())
+		}
+		return fmt.Errorf("%d structural error(s): %s", len(errs), strings.Join(msgs, "; "))
+	}
+	return nil
+}
+
+// crdErrors is the apiserver's own validation of the CRD plus the target-version CEL check, as the
+// structured errors validateCRD joins into one.
+func crdErrors(v1crd *apiextensionsv1.CustomResourceDefinition, target celTarget) (field.ErrorList, error) {
 	scheme := runtime.NewScheme()
 	apiextinstall.Install(scheme)
 
 	var internal apiextensions.CustomResourceDefinition
 	if err := scheme.Convert(v1crd, &internal, nil); err != nil {
-		return fmt.Errorf("v1 -> internal conversion: %w", err)
+		return nil, fmt.Errorf("v1 -> internal conversion: %w", err)
 	}
 	// Mirror what the apiserver's CRD create strategy does in PrepareForCreate: seed
 	// status.storedVersions with the storage version before validating (otherwise
@@ -1148,14 +1265,7 @@ func validateCRD(v1crd *apiextensionsv1.CustomResourceDefinition, target celTarg
 			}
 		}
 	}
-	if len(errs) > 0 {
-		msgs := make([]string, 0, len(errs))
-		for _, e := range errs {
-			msgs = append(msgs, e.Error())
-		}
-		return fmt.Errorf("%d structural error(s): %s", len(errs), strings.Join(msgs, "; "))
-	}
-	return nil
+	return errs, nil
 }
 
 // uniquenessRule is the exact rule applyUniqueItems emits. Matched on BOTH the rule text and the
@@ -1278,4 +1388,177 @@ func walkDropUnbudgetable(node *apiextensionsv1.JSONSchemaProps, ancestorsBounde
 		node.Properties[name] = p
 	}
 	return dropped
+}
+
+// validateDroppingHoisted is validateCRD, except that a refusal of a rule that was HOISTED from an
+// allOf member drops that rule with a ConstraintDropped naming the path, the rule and the refusal,
+// then validates again (plumbing#312). The author never wrote a hoisted rule at its position, and
+// the apiserver prices a rule by every enclosing array/map bound, so a rule that is affordable on the
+// member can be over budget on the parent. Refusals of authored rules, and of anything else, fail
+// generation as before.
+//
+// Each pass drops the hoisted rules with a PER-RULE refusal, all at once. Only when none is left and
+// the schema-wide total is still refused does it drop ONE hoisted contributor (the first in field-path
+// order) and validate again: the total is refused because of the costly rules, and a cheap hoisted
+// rule that merely contributes to it is carried once they are gone.
+func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResourceDefinition, target celTarget) error {
+	type cand struct {
+		key, rule, inputPath, body string
+		total                      bool
+		base                       *field.Path
+		top                        string
+	}
+	for {
+		errs, err := crdErrors(crd, target)
+		if err != nil {
+			return err
+		}
+		if len(errs) == 0 {
+			return nil
+		}
+		var perRule, total []cand
+		seen := map[string]bool{}
+		for i := range crd.Spec.Versions {
+			v := &crd.Spec.Versions[i]
+			if v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
+				continue
+			}
+			root := v.Schema.OpenAPIV3Schema
+			// The internal conversion moves identical per-version schemas to spec.validation.
+			for _, base := range []*field.Path{
+				field.NewPath("spec", "versions").Index(i).Child("schema", "openAPIV3Schema"),
+				field.NewPath("spec", "validation", "openAPIV3Schema"),
+			} {
+				for _, top := range []string{"spec", "status"} {
+					p, ok := root.Properties[top]
+					if !ok {
+						continue
+					}
+					sites := map[string]ruleSite{}
+					collectRuleSites(&p, base.Child("properties").Key(top), top, sites)
+					for _, e := range errs {
+						key, ok := ruleKey(e.Field)
+						if !ok || seen[key] {
+							continue
+						}
+						s, ok := sites[key]
+						if !ok || !t.hoisted[hoistKey{s.inputPath, s.rule}] {
+							continue
+						}
+						seen[key] = true
+						c := cand{key, s.rule, s.inputPath, e.ErrorBody(), isTotalCostRefusal(e), base, top}
+						if c.total {
+							total = append(total, c)
+						} else {
+							perRule = append(perRule, c)
+						}
+					}
+				}
+			}
+		}
+		chosen := perRule
+		if len(chosen) == 0 && len(total) > 0 {
+			sort.Slice(total, func(i, j int) bool { return total[i].key < total[j].key })
+			chosen = total[:1]
+		}
+		if len(chosen) == 0 {
+			return joinCRDErrors(errs)
+		}
+		drop := map[string]bool{}
+		for _, c := range chosen {
+			drop[c.key] = true
+			t.warn(c.inputPath, KindConstraintDropped, fmt.Sprintf(
+				"x-kubernetes-validations rule %q hoisted from allOf is refused at its position by the apiserver: %s -> dropped",
+				c.rule, c.body))
+		}
+		for i := range crd.Spec.Versions {
+			v := &crd.Spec.Versions[i]
+			if v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
+				continue
+			}
+			root := v.Schema.OpenAPIV3Schema
+			for _, base := range []*field.Path{
+				field.NewPath("spec", "versions").Index(i).Child("schema", "openAPIV3Schema"),
+				field.NewPath("spec", "validation", "openAPIV3Schema"),
+			} {
+				for _, top := range []string{"spec", "status"} {
+					if p, ok := root.Properties[top]; ok {
+						dropRuleSites(&p, base.Child("properties").Key(top), drop)
+						root.Properties[top] = p
+					}
+				}
+			}
+		}
+	}
+}
+
+// isTotalCostRefusal reports the apiserver's refusal that a rule contributed to the schema-wide cost
+// total, as opposed to its own cost. The apiserver emits both as field.Forbidden with no code or
+// constant to tell them apart, so this matches the stable stem of its message; a test pins it.
+func isTotalCostRefusal(e *field.Error) bool {
+	return strings.Contains(e.Detail, "contributed to estimated rule cost total")
+}
+
+type ruleSite struct {
+	rule      string
+	inputPath string
+}
+
+// ruleKey cuts an apiserver error path down to "...x-kubernetes-validations[i]".
+func ruleKey(p string) (string, bool) {
+	const marker = "x-kubernetes-validations["
+	i := strings.Index(p, marker)
+	if i < 0 {
+		return "", false
+	}
+	j := strings.Index(p[i:], "]")
+	if j < 0 {
+		return "", false
+	}
+	return p[:i+j+1], true
+}
+
+// walkRuleTree visits n and its children with the apiserver field path and the transpiler's input
+// path of each (properties ".k", items "[]", additionalProperties "{}"), children written back.
+func walkRuleTree(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, ip string, visit func(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, ip string)) {
+	visit(n, fp, ip)
+	for name, c := range n.Properties {
+		c := c
+		walkRuleTree(&c, fp.Child("properties").Key(name), ip+"."+name, visit)
+		n.Properties[name] = c
+	}
+	if n.Items != nil && n.Items.Schema != nil {
+		walkRuleTree(n.Items.Schema, fp.Child("items"), ip+"[]", visit)
+	}
+	if n.AdditionalProperties != nil && n.AdditionalProperties.Schema != nil {
+		walkRuleTree(n.AdditionalProperties.Schema, fp.Child("additionalProperties"), ip+"{}", visit)
+	}
+}
+
+// collectRuleSites indexes every rule of the subtree by its apiserver field path.
+func collectRuleSites(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, ip string, out map[string]ruleSite) {
+	walkRuleTree(n, fp, ip, func(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, ip string) {
+		for i, r := range n.XValidations {
+			out[fp.Child("x-kubernetes-validations").Index(i).String()] = ruleSite{r.Rule, ip}
+		}
+	})
+}
+
+// dropRuleSites removes the rules whose field paths are in drop.
+func dropRuleSites(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, drop map[string]bool) {
+	walkRuleTree(n, fp, "", func(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, _ string) {
+		if len(n.XValidations) == 0 {
+			return
+		}
+		kept := make([]apiextensionsv1.ValidationRule, 0, len(n.XValidations))
+		for i, r := range n.XValidations {
+			if !drop[fp.Child("x-kubernetes-validations").Index(i).String()] {
+				kept = append(kept, r)
+			}
+		}
+		if len(kept) == 0 {
+			kept = nil
+		}
+		n.XValidations = kept
+	})
 }

@@ -34,8 +34,8 @@ type Options struct {
 
 	// Strict refuses to generate a CRD that would not enforce a restriction the schema states
 	// (plumbing#48; decided by Diego 2026-11-16: opt-in, each caller decides). With Strict set, every
-	// KindConstraintDropped warning (a `not`, if/then/else, dependentRequired, uniqueness rule or bound
-	// crdgen cannot express) fails generation with *StrictError, naming each path and keyword.
+	// KindConstraintDropped warning (a `not`, if/then/else, dependentRequired, uniqueness rule, bound or
+	// authored CEL rule under if/then/else, anyOf, oneOf or not crdgen cannot express) fails generation with *StrictError, naming each path and keyword.
 	// A dropped restriction WIDENS what the CRD admits, which for a forbidden-values constraint is
 	// a security property (snowplow #631: "reject system: groups" became no rule at all).
 	//
