@@ -4,7 +4,7 @@
     "module": "github.com/krateo-platformops/plumbing",
     "package": "conditions"
   },
-  "tablesDigest": "sha256:3786d1c297ab71e4080fce5a4044df13665db6c71ff9215d9959dd6b4e08ebba",
+  "tablesDigest": "sha256:8280556a23f6632d919f36f4aea79ea087484700c1ef5adc6a48a15157be964c",
   "terminal": [
     {
       "reason": "AuthorizationDenied",
@@ -33,6 +33,10 @@
     {
       "reason": "ChildrenForbidden",
       "needsFalse": false
+    },
+    {
+      "reason": "CompositionCRDTooLarge",
+      "needsFalse": true
     },
     {
       "reason": "ControllerNotRunning",

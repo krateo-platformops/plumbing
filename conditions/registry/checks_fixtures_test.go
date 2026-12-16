@@ -137,18 +137,40 @@ func TestFixtureCoverageBites(t *testing.T) {
 func TestFixtureProvenanceBites(t *testing.T) {
 	f := fx(t, "w.json", goodFile)
 	sum := sha256.Sum256(f.raw)
-	good := source{Writer: "w", SHA256: hex.EncodeToString(sum[:])}
+	good := source{Writer: "w", Tag: "1.0.0", SHA256: hex.EncodeToString(sum[:])}
 	if r := checkProvenance([]source{good}, []file{f}); len(r.violations) != 0 {
 		t.Fatalf("good provenance: %q", r.violations)
 	}
 	bad := good
 	bad.SHA256 = strings.Repeat("0", 64)
 	wantViolation(t, checkProvenance([]source{bad}, []file{f}), "sha256")
-	wantViolation(t, checkProvenance([]source{{Writer: "x", SHA256: good.SHA256}}, []file{f}), "no file writers/x.json")
-	wantViolation(t, checkProvenance([]source{{Writer: "x", SHA256: good.SHA256}}, []file{f}), "not listed in sources.json")
+	wantViolation(t, checkProvenance([]source{{Writer: "x", Tag: "1.0.0", SHA256: good.SHA256}}, []file{f}), "no file writers/x.json")
+	wantViolation(t, checkProvenance([]source{{Writer: "x", Tag: "1.0.0", SHA256: good.SHA256}}, []file{f}), "not listed in sources.json")
 	g := fx(t, "w.json", strings.Replace(goodFile, `"writer": "w", "_note"`, `"writer": "z", "_note"`, 1))
 	sum = sha256.Sum256(g.raw)
 	wantViolation(t, checkProvenance([]source{{Writer: "w", SHA256: hex.EncodeToString(sum[:])}}, []file{g}), "top-level writer")
+}
+
+func TestFixtureSourceRefBites(t *testing.T) {
+	f := fx(t, "w.json", goodFile)
+	sum := sha256.Sum256(f.raw)
+	base := source{Writer: "w", SHA256: hex.EncodeToString(sum[:])}
+	sha := strings.Repeat("a", 40)
+	run := func(tag, commit string) result {
+		s := base
+		s.Tag, s.Commit = tag, commit
+		return checkProvenance([]source{s}, []file{f})
+	}
+	for name, r := range map[string]result{"tag only": run("1.0.0", ""), "commit only": run("", sha)} {
+		if len(r.violations) != 0 {
+			t.Errorf("%s: %q", name, r.violations)
+		}
+	}
+	wantViolation(t, run("1.0.0", sha), "both tag and commit are set")
+	wantViolation(t, run("", ""), "neither tag nor commit is set")
+	for _, bad := range []string{"abc123", strings.Repeat("A", 40), strings.Repeat("a", 39), strings.Repeat("a", 41), strings.Repeat("g", 40)} {
+		wantViolation(t, run("", bad), "not a 40-character lowercase hex SHA")
+	}
 }
 
 func TestFixtureCoverageIsStatusAwareAndReadyOnly(t *testing.T) {

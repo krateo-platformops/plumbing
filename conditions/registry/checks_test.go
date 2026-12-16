@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -18,7 +19,8 @@ import (
 type source struct {
 	Writer string `json:"writer"`
 	Repo   string `json:"repo"`
-	Tag    string `json:"tag"`
+	Tag    string `json:"tag,omitempty"`
+	Commit string `json:"commit,omitempty"`
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 }
@@ -92,6 +94,7 @@ func checkProvenance(manifest []source, files []file) result {
 			r.addf("sources.json %s: no file writers/%s", s.Writer, name)
 			continue
 		}
+		checkRef(&r, s)
 		sum := sha256.Sum256(f.raw)
 		if got := hex.EncodeToString(sum[:]); got != s.SHA256 {
 			r.addf("%s: sha256 is %s, sources.json records %s", name, got, s.SHA256)
@@ -106,6 +109,20 @@ func checkProvenance(manifest []source, files []file) result {
 		}
 	}
 	return r
+}
+
+var commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// checkRef: exactly one of tag and commit is set, and a commit is a full 40-character lowercase hex SHA.
+func checkRef(r *result, s source) {
+	switch {
+	case s.Tag != "" && s.Commit != "":
+		r.addf("sources.json %s: both tag and commit are set, want exactly one", s.Writer)
+	case s.Tag == "" && s.Commit == "":
+		r.addf("sources.json %s: neither tag nor commit is set, want exactly one", s.Writer)
+	case s.Commit != "" && !commitRe.MatchString(s.Commit):
+		r.addf("sources.json %s: commit %q is not a 40-character lowercase hex SHA", s.Writer, s.Commit)
+	}
 }
 
 // undeterminedRows returns the undetermined rows of reasons and _nonReadyRows, by "<type>/<reason>".
