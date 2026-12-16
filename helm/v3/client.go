@@ -66,12 +66,14 @@ func IsRESTMappingMiss(err error) bool {
 var _ helmconfig.Client = (*client)(nil)
 
 type client struct {
-	settings          *cli.EnvSettings
-	namespace         string
-	restConfig        *rest.Config
-	cache             *cache.DiskCache
-	debugLog          action.DebugLog
-	cachedClients     *CachedClients
+	settings      *cli.EnvSettings
+	namespace     string
+	restConfig    *rest.Config
+	cache         *cache.DiskCache
+	debugLog      action.DebugLog
+	cachedClients *CachedClients
+	// openAPIStore outlives every operation of this client; see openAPIV3Store.
+	openAPIStore      *openAPIV3Store
 	crdInformerCancel context.CancelFunc
 	// mappingRetryObserver is WithMappingRetryObserver's fn; nil observes nothing.
 	mappingRetryObserver func(ctx context.Context, r MappingRetry)
@@ -88,9 +90,10 @@ func NewClient(cfg *rest.Config, opts ...ClientOption) (*client, error) {
 
 	// Default configuration
 	c := &client{
-		settings:   settings,
-		namespace:  settings.Namespace(),
-		restConfig: rest.CopyConfig(cfg),
+		settings:     settings,
+		namespace:    settings.Namespace(),
+		restConfig:   rest.CopyConfig(cfg),
+		openAPIStore: newOpenAPIV3Store(),
 		debugLog: func(format string, v ...interface{}) {
 			// Default to discard if no logger is provided
 		},
@@ -116,6 +119,7 @@ func NewClient(cfg *rest.Config, opts ...ClientOption) (*client, error) {
 		probeGetter = NewRESTClientGetterWithCachedClients(c.namespace, nil, c.restConfig, c.cachedClients)
 	} else {
 		probeGetter = NewRESTClientGetter(c.namespace, nil, c.restConfig)
+		probeGetter.openAPIStore = c.openAPIStore
 	}
 	if err := probe.Init(probeGetter, c.namespace, driver, probeLog); err != nil {
 		return nil, fmt.Errorf("failed to init action config: %w", err)
@@ -582,6 +586,7 @@ func (c *client) newActionConfig(ctx context.Context, namespace string, restCfg 
 		clientGetter = NewRESTClientGetterWithCachedClients(namespace, nil, cfgToUse, c.cachedClients)
 	} else {
 		clientGetter = NewRESTClientGetter(namespace, nil, cfgToUse)
+		clientGetter.openAPIStore = c.openAPIStore
 	}
 	if err := actionConfig.Init(clientGetter, namespace, driver, debugLog); err != nil {
 		return nil, fmt.Errorf("failed to init action config: %w", err)
