@@ -180,3 +180,32 @@ func TestSharedRefNodeIsNamedAtEverySite(t *testing.T) {
 		t.Errorf("want one warning per site (spec.a and spec.b), got %v", warned)
 	}
 }
+
+// Rules that only CONTRIBUTE to the schema-wide cost total are refused because of the costly ones;
+// once those are gone a cheap hoisted rule is carried (exactly two warnings, one per costly rule).
+func TestCheapHoistedRuleSurvivesItsCostlyNeighbours(t *testing.T) {
+	costly2 := `self.tags.all(c, self.tags.all(d, c == d || c != d))`
+	schema := costlySchema(costlyItem + `,"allOf":[` +
+		`{"x-kubernetes-validations":[` + ruleJSON(costlyRule) + `]},` +
+		`{"x-kubernetes-validations":[` + ruleJSON(`has(self.tags)`) + `]},` +
+		`{"x-kubernetes-validations":[` + ruleJSON(costly2) + `]}]}`)
+	out, ws, err := GenerateWithDiagnostics(Options{Group: "composition.krateo.io", Version: "v1", Kind: "Probe", SpecSchema: []byte(schema), Managed: true})
+	if err != nil {
+		t.Fatalf("generation failed: %v", err)
+	}
+	if !strings.Contains(string(out), `has(self.tags)`) {
+		t.Error("the cheap hoisted rule was dropped with its costly neighbours")
+	}
+	n := 0
+	for _, w := range ws {
+		if w.Kind == KindConstraintDropped && strings.Contains(w.Message, "hoisted from allOf") {
+			n++
+			if strings.Contains(w.Message, "has(self.tags)") {
+				t.Errorf("warning names the cheap rule: %v", w)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("want exactly two hoisted-rule warnings, got %d: %v", n, ws)
+	}
+}

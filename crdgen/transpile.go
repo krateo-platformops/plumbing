@@ -1396,7 +1396,18 @@ func walkDropUnbudgetable(node *apiextensionsv1.JSONSchemaProps, ancestorsBounde
 // the apiserver prices a rule by every enclosing array/map bound, so a rule that is affordable on the
 // member can be over budget on the parent. Refusals of authored rules, and of anything else, fail
 // generation as before.
+//
+// Each pass drops the hoisted rules with a PER-RULE refusal, all at once. Only when none is left and
+// the schema-wide total is still refused does it drop ONE hoisted contributor (the first in field-path
+// order) and validate again: the total is refused because of the costly rules, and a cheap hoisted
+// rule that merely contributes to it is carried once they are gone.
 func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResourceDefinition, target celTarget) error {
+	type cand struct {
+		key, rule, inputPath, body string
+		total                      bool
+		base                       *field.Path
+		top                        string
+	}
 	for {
 		errs, err := crdErrors(crd, target)
 		if err != nil {
@@ -1405,7 +1416,8 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 		if len(errs) == 0 {
 			return nil
 		}
-		drop := map[string]bool{}
+		var perRule, total []cand
+		seen := map[string]bool{}
 		for i := range crd.Spec.Versions {
 			v := &crd.Spec.Versions[i]
 			if v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
@@ -1413,11 +1425,10 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 			}
 			root := v.Schema.OpenAPIV3Schema
 			// The internal conversion moves identical per-version schemas to spec.validation.
-			bases := []*field.Path{
+			for _, base := range []*field.Path{
 				field.NewPath("spec", "versions").Index(i).Child("schema", "openAPIV3Schema"),
 				field.NewPath("spec", "validation", "openAPIV3Schema"),
-			}
-			for _, base := range bases {
+			} {
 				for _, top := range []string{"spec", "status"} {
 					p, ok := root.Properties[top]
 					if !ok {
@@ -1427,29 +1438,65 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 					collectRuleSites(&p, base.Child("properties").Key(top), top, sites)
 					for _, e := range errs {
 						key, ok := ruleKey(e.Field)
-						if !ok {
+						if !ok || seen[key] {
 							continue
 						}
 						s, ok := sites[key]
-						if !ok || drop[key] || !t.hoisted[hoistKey{s.inputPath, s.rule}] {
+						if !ok || !t.hoisted[hoistKey{s.inputPath, s.rule}] {
 							continue
 						}
-						drop[key] = true
-						t.warn(s.inputPath, KindConstraintDropped, fmt.Sprintf(
-							"x-kubernetes-validations rule %q hoisted from allOf is refused at its position by the apiserver: %s -> dropped",
-							s.rule, e.ErrorBody()))
+						seen[key] = true
+						c := cand{key, s.rule, s.inputPath, e.ErrorBody(), isTotalCostRefusal(e), base, top}
+						if c.total {
+							total = append(total, c)
+						} else {
+							perRule = append(perRule, c)
+						}
 					}
-					if len(drop) > 0 {
+				}
+			}
+		}
+		chosen := perRule
+		if len(chosen) == 0 && len(total) > 0 {
+			sort.Slice(total, func(i, j int) bool { return total[i].key < total[j].key })
+			chosen = total[:1]
+		}
+		if len(chosen) == 0 {
+			return joinCRDErrors(errs)
+		}
+		drop := map[string]bool{}
+		for _, c := range chosen {
+			drop[c.key] = true
+			t.warn(c.inputPath, KindConstraintDropped, fmt.Sprintf(
+				"x-kubernetes-validations rule %q hoisted from allOf is refused at its position by the apiserver: %s -> dropped",
+				c.rule, c.body))
+		}
+		for i := range crd.Spec.Versions {
+			v := &crd.Spec.Versions[i]
+			if v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
+				continue
+			}
+			root := v.Schema.OpenAPIV3Schema
+			for _, base := range []*field.Path{
+				field.NewPath("spec", "versions").Index(i).Child("schema", "openAPIV3Schema"),
+				field.NewPath("spec", "validation", "openAPIV3Schema"),
+			} {
+				for _, top := range []string{"spec", "status"} {
+					if p, ok := root.Properties[top]; ok {
 						dropRuleSites(&p, base.Child("properties").Key(top), drop)
 						root.Properties[top] = p
 					}
 				}
 			}
 		}
-		if len(drop) == 0 {
-			return joinCRDErrors(errs)
-		}
 	}
+}
+
+// isTotalCostRefusal reports the apiserver's refusal that a rule contributed to the schema-wide cost
+// total, as opposed to its own cost. The apiserver emits both as field.Forbidden with no code or
+// constant to tell them apart, so this matches the stable stem of its message; a test pins it.
+func isTotalCostRefusal(e *field.Error) bool {
+	return strings.Contains(e.Detail, "contributed to estimated rule cost total")
 }
 
 type ruleSite struct {
