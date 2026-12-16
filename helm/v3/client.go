@@ -85,6 +85,26 @@ type client struct {
 
 type ClientOption func(*client) error
 
+// NewClient returns a client for cfg.
+//
+// OPENAPI v3 DOCUMENT STORE. Strict validation in Reconcile reads OpenAPI v3 documents through a
+// hash-keyed store (see openAPIV3Store) so a document is downloaded again only when its hash
+// changed. Which store a client uses depends on how it was built:
+//
+//   - WithCachedClients(cc): the store owned by cc, i.e. the one NewCachedClients created. It is
+//     shared by every client given the same *CachedClients, and lives as long as that value does.
+//     This is the only way to share the store across clients.
+//   - no CachedClients (neither WithCachedClients nor WithCRDInformer): NewClient creates a store
+//     owned by THIS client and uses it for every operation of this client. It survives the passes
+//     that reuse this client; it is discarded with the client.
+//   - WithCRDInformer(cfg, ...) without WithCachedClients: it calls NewCachedClients itself, so the
+//     store is owned by that per-client CachedClients, not shared with any other client.
+//
+// A caller that builds a new client for every pass and does not pass one process-wide
+// CachedClients therefore gets a store that is empty at the start of every pass: it downloads every
+// GroupVersion document again each time and the store saves nothing. To benefit, hold ONE
+// CachedClients (NewCachedClients) for the process and pass the same pointer to WithCachedClients
+// on every client; or keep one client across passes.
 func NewClient(cfg *rest.Config, opts ...ClientOption) (*client, error) {
 	settings := cli.New()
 
@@ -178,7 +198,10 @@ func WithLogger(logger action.DebugLog) ClientOption {
 // additionally starts a CRD informer goroutine, which is a cost the caller may not want.
 //
 // Build the CachedClients once per process with NewCachedClients and pass the same pointer to
-// every client. Sharing is safe: DeferredDiscoveryRESTMapper guards its delegate with a mutex, and
+// every client. The same value also carries the hash-keyed OpenAPI v3 document store used by strict
+// validation, so it is shared only through this pointer: a client built without it (or with only
+// WithCRDInformer, which builds a per-client CachedClients) owns a store of its own, and a caller
+// that rebuilds that client every pass downloads the documents every pass. Sharing is safe: DeferredDiscoveryRESTMapper guards its delegate with a mutex, and
 // the memory-cached discovery client is likewise synchronised.
 //
 // Freshness is preserved without the informer: EVERY operation that resolves kinds — Install,
