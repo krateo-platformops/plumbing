@@ -75,15 +75,19 @@ func (g *ociGetter) getResolved(ctx context.Context, opts GetOptions) (io.Reader
 	// descriptor before any byte reaches the caller (bounded by MaxResponseSize, as getSigned). The
 	// streaming path below checks only the Docker-Content-Digest header of the response
 	// (oras-go registry/remote/repository.go blobStore.Fetch), not the bytes.
-	if opts.Digest != "" {
+	if opts.Digest != "" || opts.ArchiveDigest != "" {
 		if chartLayerDesc.Size > MaxResponseSize {
 			return nil, fetchInfo{}, fmt.Errorf("chart layer of %s exceeds %d bytes", m.refString, MaxResponseSize)
 		}
 		b, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
 		if err != nil {
-			return nil, fetchInfo{}, fmt.Errorf("failed to fetch layer %s: %w", chartLayerDesc.Digest, classifyFetchErr(err, "chart layer", opts.Digest != ""))
+			return nil, fetchInfo{}, fmt.Errorf("failed to fetch layer %s: %w", chartLayerDesc.Digest, classifyFetchErr(err, "chart layer", opts.Digest != "" || opts.ArchiveDigest != ""))
 		}
 		if err := verifyBytesDigest(b, chartLayerDesc.Digest.String(), "chart layer "+chartLayerDesc.Digest.String()); err != nil {
+			return nil, fetchInfo{}, err
+		}
+		// The exact bytes returned are hashed against the archive digest; the layer IS the .tgz.
+		if err := verifyArchiveBytes(b, opts.ArchiveDigest); err != nil {
 			return nil, fetchInfo{}, err
 		}
 		return bytes.NewReader(b), fetchInfo{uri: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
@@ -134,6 +138,9 @@ func (g *ociGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChar
 		if err := verifyBytesDigest(chart, chartLayerDesc.Digest.String(), "chart layer "+chartLayerDesc.Digest.String()); err != nil {
 			return nil, err
 		}
+	}
+	if err := verifyArchiveBytes(chart, opts.ArchiveDigest); err != nil {
+		return nil, err
 	}
 	prov, err := content.FetchAll(ctx, m.repo, *provDesc)
 	if err != nil {

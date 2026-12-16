@@ -56,7 +56,7 @@ func GetResolved(ctx context.Context, uri string, opts ...Option) (*Result, erro
 		return nil, err
 	}
 
-	key := cacheKeyDigest(o.URI, o.Repo, o.Digest)
+	key := cacheKeyArchive(o.URI, o.Repo, o.Digest, o.ArchiveDigest)
 	// A digest request does not depend on Version, so its cache entry does not either.
 	cacheVersion := o.Version
 	if o.Digest != "" {
@@ -82,13 +82,18 @@ func GetResolved(ctx context.Context, uri string, opts ...Option) (*Result, erro
 
 	// Check cache first
 	if o.Cache != nil {
-		if o.Digest != "" {
+		if o.Digest != "" || o.ArchiveDigest != "" {
 			// A pinned hit is re-verified on EVERY hit against the digest asked for (pinnedCacheOK),
 			// so a cache file altered on disk, or an entry with no manifest beside it, is never
 			// served. It is treated as a MISS and refetched, not as an error: the refetch is itself
 			// verified against the registry, rewrites the entry, and a damaged cache file then heals
 			// instead of failing every request until the TTL expires.
-			if chart, ok := readCached(o.Cache, key, cacheVersion, MaxResponseSize); ok {
+			// ArchiveDigest is re-verified the same way, over the cached bytes themselves: an entry
+			// that does not hash to it is not served (a miss, refetched and verified).
+			if chart, ok := readCached(o.Cache, key, cacheVersion, MaxResponseSize); ok && verifyArchiveBytes(chart, o.ArchiveDigest) == nil {
+				if o.Digest == "" {
+					return &Result{Reader: bytes.NewReader(chart), ResolvedURI: o.Version, ManifestDigest: cachedManifestDigest(o, key, cacheVersion)}, nil
+				}
 				if man, ok := readCached(o.Cache, manifestSidecarKey(key), cacheVersion, 4<<20); ok && pinnedCacheOK(man, chart, o.Digest) {
 					return &Result{Reader: bytes.NewReader(chart), ResolvedURI: o.Version, ManifestDigest: o.Digest}, nil
 				}

@@ -26,6 +26,10 @@ func (g *repoGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, strin
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to fetch chart from url %s: %w", newopts.URI, err)
 	}
+	dat, err = verifyArchiveReader(dat, newopts)
+	if err != nil {
+		return nil, "", err
+	}
 	return dat, newopts.URI, nil
 }
 
@@ -99,7 +103,14 @@ func (g *repoGetter) resolve(ctx context.Context, opts GetOptions) (GetOptions, 
 		return GetOptions{}, fmt.Errorf("invalid chart url: %s", u.String())
 	}
 
+	// The index's digest for the selected version, when it has one, must agree with the requested
+	// archive digest; the bytes are checked as well after the download (verifyArchiveReader).
+	if opts.ArchiveDigest != "" && res.Digest != "" && !indexDigestMatches(res.Digest, opts.ArchiveDigest) {
+		return GetOptions{}, &ArchiveDigestMismatchError{Expected: opts.ArchiveDigest, Actual: res.Digest, What: "index.yaml digest"}
+	}
+
 	chartOpts := GetOptions{
+		ArchiveDigest:         opts.ArchiveDigest,
 		URI:                   u.String(),
 		Version:               res.Version,
 		Repo:                  res.Name,

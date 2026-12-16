@@ -27,6 +27,10 @@ func (g *tgzGetter) Get(ctx context.Context, opts GetOptions) (io.Reader, string
 		return nil, "", fmt.Errorf("failed to fetch tgz from uri %s: %w", opts.URI, err)
 	}
 
+	dat, err = verifyArchiveReader(dat, opts)
+	if err != nil {
+		return nil, "", err
+	}
 	return dat, opts.URI, nil
 }
 
@@ -55,6 +59,9 @@ func fetchSignedHTTP(ctx context.Context, opts GetOptions, chartURI string) (*si
 	chart, err := fetchBytes(ctx, o)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch chart from %s: %w", chartURI, err)
+	}
+	if err := verifyArchiveBytes(chart, opts.ArchiveDigest); err != nil {
+		return nil, err
 	}
 	o.URI = chartURI + ".prov"
 	prov, err := fetchBytes(ctx, o)
