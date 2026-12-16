@@ -49,6 +49,8 @@ type failedRetry struct {
 	driver                 driver.Driver
 	force                  bool
 	debugLog               action.DebugLog
+	// getter is the discovery source of withoutStatusSubresource (ac's RESTClientGetter).
+	getter action.RESTClientGetter
 
 	// baseline is the failed revision being retried, and baselineManifest its stored manifest without
 	// the kinds the cluster no longer serves, which helm cannot build.
@@ -105,7 +107,7 @@ func (c *client) prepareRetryFailed(releaseName, namespace string, cfg *helmconf
 	}
 	r := &failedRetry{
 		releaseName: releaseName, namespace: namespace,
-		kube: inner, driver: ac.Releases.Driver, force: cfg.Force, debugLog: c.debugLog,
+		kube: inner, driver: ac.Releases.Driver, force: cfg.Force, debugLog: c.debugLog, getter: ac.RESTClientGetter,
 		baseline: last, baselineManifest: manifest, baselineKnown: hasAppliedRecord(last),
 	}
 	if len(dropped) > 0 {
@@ -215,6 +217,8 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 
 	// plumbing#302: as Reconcile's 4.75. After docs was taken, so the record keeps the rendered rules.
 	withoutAggregatedRules(current, target)
+	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource.
+	withoutStatusSubresource(r.getter, current, target)
 
 	// Before the first write: what is applied, plus what this attempt is about to create. A process
 	// killed in the merge leaves this, so nothing it created is unrecorded.

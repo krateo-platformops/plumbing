@@ -35,7 +35,7 @@ import (
 // core-provider#597: UpgradeConfig.WriteNothing writes nothing, proven by request and by state,
 // across every arm of Reconcile that would write, with a real Reconcile as the instrument's control.
 
-type recordedReq struct{ method, path, dryRun string }
+type recordedReq struct{ method, path, dryRun, body string }
 
 type reqRecorder struct {
 	mu   sync.Mutex
@@ -106,7 +106,15 @@ func newWNEnv(t *testing.T) *wnEnv {
 						}
 					}
 				}
-				rec.reqs = append(rec.reqs, recordedReq{method: r.Method, path: r.URL.Path, dryRun: dry})
+				// A PATCH's body is what the apiserver is asked to change (plumbing#322).
+				body := ""
+				if r.Method == http.MethodPatch && r.GetBody != nil {
+					if b, err := r.GetBody(); err == nil {
+						raw, _ := io.ReadAll(b)
+						body = string(raw)
+					}
+				}
+				rec.reqs = append(rec.reqs, recordedReq{method: r.Method, path: r.URL.Path, dryRun: dry, body: body})
 			}
 			rec.mu.Unlock()
 			return rt.RoundTrip(r)
