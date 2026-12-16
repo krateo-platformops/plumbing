@@ -239,6 +239,17 @@ func TestKrateoStatusChartDigestNotEnforceableFailsFast(t *testing.T) {
 	}
 }
 
+// TestKrateoStatusCompositionCRDTooLargeFailsFast: CompositionCRDTooLarge (plumbing v1.141.0,
+// core-provider#880) is terminal only under Ready=False; under Ready=Unknown the wait keeps waiting.
+func TestKrateoStatusCompositionCRDTooLargeFailsFast(t *testing.T) {
+	if got := verdict(t, krateoCR(ready("False", "CompositionCRDTooLarge"))); got != status.FailedStatus {
+		t.Errorf("Ready=False/CompositionCRDTooLarge: %s, want Failed", got)
+	}
+	if got := verdict(t, krateoCR(ready("Unknown", "CompositionCRDTooLarge"))); got != status.InProgressStatus {
+		t.Errorf("Ready=Unknown/CompositionCRDTooLarge: %s, want InProgress (terminal only under False)", got)
+	}
+}
+
 // TestKrateoStatusChildrenForbiddenIsFailed: ChildrenForbidden (plumbing v1.134.0) is terminal under any
 // non-True status; the cdc writes it as Ready=Unknown.
 func TestKrateoStatusChildrenForbiddenIsFailed(t *testing.T) {
