@@ -104,6 +104,8 @@ type upgradeRecord struct {
 	kube                   fullKube
 	driver                 driver.Driver
 	debugLog               action.DebugLog
+	// getter is the discovery source of withoutStatusSubresource (ac's RESTClientGetter).
+	getter action.RESTClientGetter
 
 	// last is the latest revision when the attempt started; this attempt's is last.Version+1.
 	last *release.Release
@@ -144,7 +146,7 @@ func (c *client) prepareUpgradeRecord(releaseName, namespace string, ac *action.
 	baseline, known := appliedBaseline(last)
 	r := &upgradeRecord{
 		releaseName: releaseName, namespace: namespace,
-		kube: inner, driver: ac.Releases.Driver, debugLog: c.debugLog,
+		kube: inner, driver: ac.Releases.Driver, debugLog: c.debugLog, getter: ac.RESTClientGetter,
 		last: last, baseline: baseline, known: known,
 		substitute: known && last.Info.Status == release.StatusFailed,
 	}
@@ -207,6 +209,10 @@ func (r *upgradeRecord) apply(original, target kube.ResourceList, force bool, up
 	// plumbing#302: as Reconcile's 4.75. docs and the render's documents are strings taken before this,
 	// so the record keeps the rendered rules.
 	withoutAggregatedRules(current, target)
+	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource. Nothing here
+	// has read live state, so the helper reads it, only for a target it would strip; an object that is
+	// not live is created as rendered.
+	withoutStatusSubresource(r.getter, existsByGet, current, target)
 
 	fresh, err := r.renderedDocuments()
 	if err != nil {
