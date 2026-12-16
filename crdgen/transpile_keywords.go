@@ -764,6 +764,14 @@ func (t *transpiler) warnUncarriedCEL(node *schemas.Type, path string) {
 		n   *schemas.Type
 	}
 	var roots []branch
+	deps := make([]string, 0, len(node.DependentSchemas))
+	for k := range node.DependentSchemas {
+		deps = append(deps, k)
+	}
+	sort.Strings(deps)
+	for _, k := range deps {
+		roots = append(roots, branch{"/dependentSchemas/" + k, node.DependentSchemas[k]})
+	}
 	roots = append(roots, branch{"/if", node.If}, branch{"/then", node.Then}, branch{"/else", node.Else}, branch{"/not", node.Not})
 	for i, m := range node.AnyOf {
 		roots = append(roots, branch{fmt.Sprintf("/anyOf/%d", i), m})
@@ -771,18 +779,19 @@ func (t *transpiler) warnUncarriedCEL(node *schemas.Type, path string) {
 	for i, m := range node.OneOf {
 		roots = append(roots, branch{fmt.Sprintf("/oneOf/%d", i), m})
 	}
-	seen := map[*schemas.Type]bool{}
+	onPath := map[*schemas.Type]bool{} // cycle guard only: a node reached by two routes is named at both
 	var walk func(n *schemas.Type, ptr string)
 	walk = func(n *schemas.Type, ptr string) {
-		if n == nil || seen[n] {
+		if n == nil || onPath[n] {
 			return
 		}
-		seen[n] = true
-		if !t.warnedCEL[n] && len(n.XValidations) > 0 {
+		onPath[n] = true
+		defer delete(onPath, n)
+		if k := (celSite{n, path + ptr}); !t.warnedCEL[k] && len(n.XValidations) > 0 {
 			if t.warnedCEL == nil {
-				t.warnedCEL = map[*schemas.Type]bool{}
+				t.warnedCEL = map[celSite]bool{}
 			}
-			t.warnedCEL[n] = true
+			t.warnedCEL[k] = true
 			for _, r := range n.XValidations {
 				t.warn(path, KindConstraintDropped, fmt.Sprintf(
 					"x-kubernetes-validations rule %q at %s%s is inside if/then/else, anyOf, oneOf or not and cannot be carried with the same meaning -> dropped",
@@ -824,6 +833,9 @@ func (t *transpiler) warnUncarriedCEL(node *schemas.Type, path string) {
 		}
 		for i, m := range n.OneOf {
 			walk(m, fmt.Sprintf("%s/oneOf/%d", ptr, i))
+		}
+		for k, d := range n.DependentSchemas {
+			walk(d, ptr+"/dependentSchemas/"+k)
 		}
 		walk(n.Not, ptr+"/not")
 		walk(n.If, ptr+"/if")

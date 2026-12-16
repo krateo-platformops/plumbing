@@ -231,7 +231,10 @@ Every object node that has `properties` or an `additionalProperties` schema is e
   are carried as authored whatever junctors sit beside them; the rules of each unconditional member
   (it constrains the same value as its parent) are hoisted onto the parent in member order, after the
   parent's own, and compiled alone with the celfloor check, a rule it refuses is a `ConstraintDropped`
-  naming the path and the rule. Authored CEL inside `if`/`then`/`else`, `anyOf`, `oneOf` or `not`
+  naming the path and the rule. A hoisted rule the apiserver prices out at its position (an unbounded
+  array above it) is dropped the same way after the CRD is assembled, then the CRD is validated again;
+  an authored rule over budget still fails generation. A hoisted rule repeating one already on the
+  parent is carried once. Authored CEL inside `if`/`then`/`else`, `dependentSchemas`, `anyOf`, `oneOf` or `not`
   cannot be carried with the same meaning and is never hoisted: one `ConstraintDropped` per rule,
   `x-kubernetes-validations rule "<rule>" at <path>/<json pointer> is inside if/then/else, anyOf, oneOf
   or not and cannot be carried with the same meaning -> dropped`.

@@ -124,3 +124,59 @@ func TestCELUnderAConditionalOrAlternativeBranchIsWarnedNeverHoisted(t *testing.
 		})
 	}
 }
+
+// A hoisted rule that compiles but is over the cost budget at its position (inside an unbounded
+// array) is a ConstraintDropped, not a failed generation; the same rule authored there still fails.
+const costlyRule = `self.tags.all(a, self.tags.all(b, a == b || a != b))`
+
+func costlySchema(item string) string {
+	return `{"type":"object","properties":{"list":{"type":"array","items":` + item + `}}}`
+}
+
+const costlyItem = `{"type":"object","properties":{"tags":{"type":"array","items":{"type":"string"}}}`
+
+func TestHoistedRuleOverBudgetAtItsPositionIsDroppedAndWarned(t *testing.T) {
+	schema := costlySchema(costlyItem + `,"allOf":[{"x-kubernetes-validations":[` + ruleJSON(costlyRule) + `]}]}`)
+	carried, warned := ruleOutcome(t, schema, costlyRule)
+	if carried {
+		t.Error("the over-budget hoisted rule was carried")
+	}
+	if len(warned) != 1 || warned[0].Path != "spec.list[]" || !strings.Contains(warned[0].Message, "cost") {
+		t.Errorf("want one ConstraintDropped at spec.list[] naming the cost refusal, got %v", warned)
+	}
+}
+
+func TestAuthoredRuleOverBudgetStillFailsGeneration(t *testing.T) {
+	schema := costlySchema(costlyItem + `,"x-kubernetes-validations":[` + ruleJSON(costlyRule) + `]}`)
+	_, _, err := GenerateWithDiagnostics(Options{Group: "composition.krateo.io", Version: "v1", Kind: "Probe", SpecSchema: []byte(schema), Managed: true})
+	if err == nil || !strings.Contains(err.Error(), "cost") {
+		t.Fatalf("an authored over-budget rule must fail generation as before, got %v", err)
+	}
+}
+
+func TestHoistedRuleRepeatingTheParentsIsCarriedOnce(t *testing.T) {
+	schema := celSchema(`,"x-kubernetes-validations":[` + ruleJSON(atLeastOne) + `],"allOf":[{"x-kubernetes-validations":[` + ruleJSON(atLeastOne) + `]},{"x-kubernetes-validations":[` + ruleJSON(atLeastOne) + `]}]`)
+	crd := generateV1(t, schema)
+	if n := len(crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].XValidations); n != 1 {
+		t.Errorf("rule carried %d times, want once", n)
+	}
+}
+
+func TestCELUnderDependentSchemasIsNamed(t *testing.T) {
+	rule := `self.enabled`
+	schema := celSchema(`,"dependentSchemas":{"collector":{"x-kubernetes-validations":[` + ruleJSON(rule) + `]}}`)
+	carried, warned := ruleOutcome(t, schema, rule)
+	if carried || len(warned) != 1 || !strings.Contains(warned[0].Message, "/dependentSchemas/collector") {
+		t.Errorf("want one warning naming /dependentSchemas/collector, got carried=%v %v", carried, warned)
+	}
+}
+
+func TestSharedRefNodeIsNamedAtEverySite(t *testing.T) {
+	rule := `self.enabled`
+	schema := `{"type":"object","$defs":{"d":{"x-kubernetes-validations":[` + ruleJSON(rule) + `]}},"properties":{` + flagProps +
+		`,"a":{"anyOf":[{"$ref":"#/$defs/d"}]},"b":{"anyOf":[{"$ref":"#/$defs/d"}]}}}`
+	_, warned := ruleOutcome(t, schema, rule)
+	if len(warned) != 2 || warned[0].Path == warned[1].Path {
+		t.Errorf("want one warning per site (spec.a and spec.b), got %v", warned)
+	}
+}
