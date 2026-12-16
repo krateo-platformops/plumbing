@@ -7,14 +7,14 @@ import (
 	"helm.sh/helm/v3/pkg/kube"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/cli-runtime/pkg/resource"
 )
 
 // plumbing#322: a manifest's top-level `status` is not the chart's to write when its kind has a
 // status subresource.
 //
-// For such a kind the apiserver ignores `status` on every write to the main resource (create, update
-// and patch alike), and the controller that owns the kind writes it through /status. A chart can
-// still render one: the Gateway API CRDs ship `status: {acceptedNames: {kind: "", plural: ""},
+// For such a kind the apiserver ignores `status` on an update or a patch of the main resource, and
+// the controller that owns the kind writes it through /status. A chart can still render one: the Gateway API CRDs ship `status: {acceptedNames: {kind: "", plural: ""},
 // conditions: null, storedVersions: null}`. The three-way patch of original (the stored manifest),
 // target (the render) and live then carries a status hunk on every pass, because live never matches
 // what the manifest says: Reconcile PATCHes the object each time, the apiserver discards the status,
@@ -28,7 +28,12 @@ import (
 // ONE helper, withoutStatusSubresource, is called on every merge path, next to
 // withoutAggregatedRules and before anything computes from the lists, so the drift check
 // (undriftedTargets), the owned-field masks, the verdicts and the patch helm sends all read the same
-// status-less view. A create is left alone: the apiserver ignores the status there already, and the
+// status-less view.
+//
+// An object the merge is going to CREATE is left exactly as rendered, on every path. Creating is not
+// updating: some kinds with a status subresource keep `status` on create (Node: nodeStrategy's
+// PrepareForCreate allows all fields, status included, while PrepareForUpdate ignores it), so
+// stripping there would change what is created. The caller says what is live (see exists). The
 // stored manifest keeps the status block the chart renders (the Objects are replaced by stripped
 // copies, and every record is built from document strings taken before).
 //
@@ -43,14 +48,19 @@ const statusField = "status"
 // kind has a status subresource at the target's version, by a deep copy without its top-level
 // `status`. The decision is the TARGET's version: that is the one helm patches.
 //
+// exists says whether a target is live, i.e. whether the merge will patch it rather than create it;
+// only a live target is stripped, and so are the stored entries that match it. A caller that has
+// already read live state answers from it (existsFrom); one that has not reads it here, only for the
+// targets that would be stripped (existsByGet). nil leaves everything as it is.
+//
 // getter supplies the discovery client; nil leaves everything as it is. Discovery is asked at most
 // once per GroupVersion per call, and not at all when no entry carries a `status`; with a CachedClients
 // the answer comes from the shared memory cache, so a settled pass adds no request.
 //
 // The Info stays: the merge refreshes target Infos in place and the verdicts read them back. current
 // and target may name the same Infos (the heal merges a record against itself).
-func withoutStatusSubresource(getter action.RESTClientGetter, current, target kube.ResourceList) {
-	if getter == nil {
+func withoutStatusSubresource(getter action.RESTClientGetter, exists func(*resource.Info) bool, current, target kube.ResourceList) {
+	if getter == nil || exists == nil {
 		return
 	}
 	// Which identities carry a status anywhere: nothing to decide, and nothing to ask, otherwise.
@@ -75,7 +85,8 @@ func withoutStatusSubresource(getter action.RESTClientGetter, current, target ku
 		if !ok || !carries[objectID(u)] {
 			continue
 		}
-		if lookup.hasStatus(u.GroupVersionKind()) {
+		// Last, so the read of a live object happens only for a target that would be stripped.
+		if lookup.hasStatus(u.GroupVersionKind()) && exists(info) {
 			strip[objectID(u)] = true
 		}
 	}
@@ -153,4 +164,21 @@ func (l *subresourceLookup) fetch(gv schema.GroupVersion) map[string]bool {
 		}
 	}
 	return out
+}
+
+// existsFrom answers from the absent set readLive (or a step-4 read) produced: a target is live
+// unless that read failed for it, whatever the failure. A failed read is not proof the object is
+// missing, but it is never proof it is there, so the object stays as rendered.
+func existsFrom(absent map[string]bool) func(*resource.Info) bool {
+	return func(info *resource.Info) bool { return !absent[infoKey(info)] }
+}
+
+// existsByGet reads the target. Anything but a successful read, NotFound included, reads as "not
+// known to be live", and the object stays as rendered: today's behaviour.
+func existsByGet(info *resource.Info) bool {
+	if info == nil || info.Mapping == nil || info.Client == nil {
+		return false
+	}
+	_, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
+	return err == nil
 }

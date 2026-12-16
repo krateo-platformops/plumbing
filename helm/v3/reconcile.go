@@ -320,8 +320,9 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	// verdicts), so a pass neither writes the render's `rules: []` nor reports it as drift.
 	withoutAggregatedRules(current, target)
 	// plumbing#322: and a manifest's `status` for a kind with a status subresource, which the apiserver
-	// ignores on every write: the same status-less view for the drift check and for the patch.
-	withoutStatusSubresource(actionConfig.RESTClientGetter, current, target)
+	// ignores on an update or a patch: the same status-less view for the drift check and for the patch.
+	// Not for an object the merge creates: step 4's `absent` says which those are.
+	withoutStatusSubresource(actionConfig.RESTClientGetter, existsFrom(absent), current, target)
 
 	// 4.8. plumbing#155: children the stored manifest records at another apiVersion than the render
 	// emits. Taken here, after the repair (1.5) and the adoption (4.7), so it compares the lists the

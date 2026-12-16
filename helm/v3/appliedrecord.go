@@ -209,8 +209,10 @@ func (r *upgradeRecord) apply(original, target kube.ResourceList, force bool, up
 	// plumbing#302: as Reconcile's 4.75. docs and the render's documents are strings taken before this,
 	// so the record keeps the rendered rules.
 	withoutAggregatedRules(current, target)
-	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource.
-	withoutStatusSubresource(r.getter, current, target)
+	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource. Nothing here
+	// has read live state, so the helper reads it, only for a target it would strip; an object that is
+	// not live is created as rendered.
+	withoutStatusSubresource(r.getter, existsByGet, current, target)
 
 	fresh, err := r.renderedDocuments()
 	if err != nil {

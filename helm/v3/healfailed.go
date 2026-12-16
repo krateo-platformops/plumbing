@@ -83,8 +83,9 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 
 	// plumbing#302: as Reconcile's 4.75. current and target are the same list here.
 	withoutAggregatedRules(current, target)
-	// plumbing#322: as Reconcile's 4.75, for a manifest's `status` of a kind with a status subresource.
-	withoutStatusSubresource(ac.RESTClientGetter, current, target)
+	// plumbing#322: as Reconcile's 4.75, for a manifest's `status` of a kind with a status subresource;
+	// an object that is not live is created as rendered. absent is the read above.
+	withoutStatusSubresource(ac.RESTClientGetter, existsFrom(absent), current, target)
 	owned := ownedFieldMasks(current, target)
 	res, err := tw.UpdateThreeWayMerge(current, target, cfg.Force)
 	applyErr, abort := classifyApply(res, err)

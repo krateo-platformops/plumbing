@@ -47,6 +47,8 @@ func (g *fakeGetter) ToDiscoveryClient() (discovery.CachedDiscoveryInterface, er
 func (g *fakeGetter) ToRESTConfig() (*rest.Config, error)    { return nil, errors.New("unused") }
 func (g *fakeGetter) ToRESTMapper() (meta.RESTMapper, error) { return nil, errors.New("unused") }
 
+func isLive(*resource.Info) bool { return true }
+
 func crdsList(withStatus bool) *metav1.APIResourceList {
 	l := &metav1.APIResourceList{GroupVersion: "apiextensions.k8s.io/v1", APIResources: []metav1.APIResource{
 		{Name: "customresourcedefinitions", Kind: "CustomResourceDefinition"},
@@ -87,7 +89,7 @@ func TestWithoutStatusSubresource_StripsOriginalAndTargetNotTheSharedObject(t *t
 	dc := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(true)}}
 	current, target := listOf(stored), listOf(rendered)
 
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current, target)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current, target)
 
 	if hasStatus(current[0]) || hasStatus(target[0]) {
 		t.Fatalf("status survived: current=%v target=%v", hasStatus(current[0]), hasStatus(target[0]))
@@ -127,7 +129,7 @@ func TestWithoutStatusSubresource_ThePatchCarriesNoStatus(t *testing.T) {
 	}
 	dc := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(true)}}
 	current, target := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "b"))
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current, target)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current, target)
 	got := patchFor(current[0].Object.(*unstructured.Unstructured), target[0].Object.(*unstructured.Unstructured))
 	if got != `{"spec":{"names":{"shortNames":["b"]}}}` {
 		t.Errorf("patch = %s, want the spec change alone", got)
@@ -141,7 +143,7 @@ func TestWithoutStatusSubresource_ThePatchCarriesNoStatus(t *testing.T) {
 		t.Error("a spec change was classed as no drift")
 	}
 	current2, target2 := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "a"))
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current2, target2)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current2, target2)
 	if empty, err := patchIsEmpty(target2[0], current2[0].Object, live); err != nil || !empty {
 		t.Errorf("settled object: empty=%v err=%v, want an empty patch", empty, err)
 	}
@@ -150,7 +152,7 @@ func TestWithoutStatusSubresource_ThePatchCarriesNoStatus(t *testing.T) {
 func TestWithoutStatusSubresource_KeepsStatusWithoutTheSubresource(t *testing.T) {
 	dc := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(false)}}
 	current, target := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "a"))
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current, target)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current, target)
 	if !hasStatus(current[0]) || !hasStatus(target[0]) {
 		t.Errorf("status stripped from a kind without the subresource: current=%v target=%v", hasStatus(current[0]), hasStatus(target[0]))
 	}
@@ -163,7 +165,7 @@ func TestWithoutStatusSubresource_TheKindOwnsTheSubresource(t *testing.T) {
 		metav1.APIResource{Name: "others", Kind: "Other"}, metav1.APIResource{Name: "others/status", Kind: "Other"})
 	dc := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": l}}
 	current, target := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "a"))
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current, target)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current, target)
 	if !hasStatus(target[0]) {
 		t.Error("status stripped because another kind of the GroupVersion has /status")
 	}
@@ -179,7 +181,7 @@ func TestWithoutStatusSubresource_DiscoveryFailureKeepsToday(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			current, target := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "b"))
-			withoutStatusSubresource(g, current, target)
+			withoutStatusSubresource(g, isLive, current, target)
 			if !hasStatus(current[0]) || !hasStatus(target[0]) {
 				t.Errorf("status stripped without an answer from discovery: current=%v target=%v", hasStatus(current[0]), hasStatus(target[0]))
 			}
@@ -187,7 +189,7 @@ func TestWithoutStatusSubresource_DiscoveryFailureKeepsToday(t *testing.T) {
 	}
 	// A nil getter (a test fake's action configuration) is the same.
 	current, target := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "a"))
-	withoutStatusSubresource(nil, current, target)
+	withoutStatusSubresource(nil, isLive, current, target)
 	if !hasStatus(target[0]) {
 		t.Error("nil getter stripped")
 	}
@@ -200,7 +202,7 @@ func TestWithoutStatusSubresource_NoStatusNoQuestion(t *testing.T) {
 	a, b := statusCRD("a.x.io", "a"), statusCRD("a.x.io", "a")
 	delete(a.Object, "status")
 	delete(b.Object, "status")
-	withoutStatusSubresource(&fakeGetter{dc: dc}, listOf(a), listOf(b))
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, listOf(a), listOf(b))
 	if len(dc.asked) != 0 {
 		t.Errorf("discovery asked %v, want no question", dc.asked)
 	}
@@ -215,7 +217,7 @@ func TestWithoutStatusSubresource_MatchesByIdentityAndDecidesByTarget(t *testing
 	delete(rendered.Object, "status")
 	current := listOf(statusCRD("gone.x.io", "g"), statusCRD("a.x.io", "a"))
 	target := listOf(rendered)
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current, target)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current, target)
 	if hasStatus(current[1]) {
 		t.Error("the stored status of a target that dropped it was kept: the merge would delete the live status")
 	}
@@ -231,7 +233,7 @@ func TestWithoutStatusSubresource_StoredAtAnOlderVersion(t *testing.T) {
 	old := statusCRD("a.x.io", "a")
 	old.SetAPIVersion("apiextensions.k8s.io/v1beta1")
 	current, target := listOf(old), listOf(statusCRD("a.x.io", "a"))
-	withoutStatusSubresource(&fakeGetter{dc: dc}, current, target)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, current, target)
 	if hasStatus(current[0]) || hasStatus(target[0]) {
 		t.Errorf("current=%v target=%v, want both stripped", hasStatus(current[0]), hasStatus(target[0]))
 	}
@@ -242,11 +244,52 @@ func TestWithoutStatusSubresource_SameInfosOnBothSides(t *testing.T) {
 	dc := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(true)}}
 	obj := statusCRD("a.x.io", "a")
 	list := listOf(obj)
-	withoutStatusSubresource(&fakeGetter{dc: dc}, list, list)
+	withoutStatusSubresource(&fakeGetter{dc: dc}, isLive, list, list)
 	if hasStatus(list[0]) {
 		t.Error("status survived")
 	}
 	if _, has := obj.Object["status"]; !has {
 		t.Error("the shared object was edited")
+	}
+}
+
+// An object the merge will CREATE is sent as rendered (Node keeps status on create): neither it nor
+// the stored entry that matches it is stripped, while a live one in the same list is.
+func TestWithoutStatusSubresource_ACreateKeepsItsStatus(t *testing.T) {
+	dc := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(true)}}
+	current := listOf(statusCRD("new.x.io", "a"), statusCRD("old.x.io", "a"))
+	target := listOf(statusCRD("new.x.io", "a"), statusCRD("old.x.io", "a"))
+	notLive := func(info *resource.Info) bool { return info.Name != "new.x.io" }
+	withoutStatusSubresource(&fakeGetter{dc: dc}, notLive, current, target)
+	if !hasStatus(target[0]) || !hasStatus(current[0]) {
+		t.Errorf("a created object was stripped: target=%v stored=%v", !hasStatus(target[0]), !hasStatus(current[0]))
+	}
+	if hasStatus(target[1]) || hasStatus(current[1]) {
+		t.Errorf("a live object kept its status: target=%v stored=%v", hasStatus(target[1]), hasStatus(current[1]))
+	}
+	// No answer about liveness: today's behaviour.
+	c2, t2 := listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "a"))
+	withoutStatusSubresource(&fakeGetter{dc: dc}, nil, c2, t2)
+	if !hasStatus(t2[0]) {
+		t.Error("stripped without knowing the object is live")
+	}
+}
+
+// The liveness answer is asked only for a target that would be stripped, so a release with no such
+// object reads nothing.
+func TestWithoutStatusSubresource_LivenessIsAskedOnlyWhenItWouldStrip(t *testing.T) {
+	asked := 0
+	ask := func(*resource.Info) bool { asked++; return true }
+	noSub := &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(false)}}
+	withoutStatusSubresource(&fakeGetter{dc: noSub}, ask, listOf(statusCRD("a.x.io", "a")), listOf(statusCRD("a.x.io", "a")))
+	if asked != 0 {
+		t.Errorf("asked %d times for a kind without the subresource", asked)
+	}
+	a, b := statusCRD("a.x.io", "a"), statusCRD("a.x.io", "a")
+	delete(a.Object, "status")
+	delete(b.Object, "status")
+	withoutStatusSubresource(&fakeGetter{dc: &fakeDiscovery{lists: map[string]*metav1.APIResourceList{"apiextensions.k8s.io/v1": crdsList(true)}}}, ask, listOf(a), listOf(b))
+	if asked != 0 {
+		t.Errorf("asked %d times with no status anywhere", asked)
 	}
 }

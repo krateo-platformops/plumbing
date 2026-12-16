@@ -106,9 +106,9 @@ func newWNEnv(t *testing.T) *wnEnv {
 						}
 					}
 				}
-				// A PATCH's body is what the apiserver is asked to change (plumbing#322).
+				// A PATCH's or POST's body is what the apiserver is asked to change or create (plumbing#322).
 				body := ""
-				if r.Method == http.MethodPatch && r.GetBody != nil {
+				if (r.Method == http.MethodPatch || r.Method == http.MethodPost) && r.GetBody != nil {
 					if b, err := r.GetBody(); err == nil {
 						raw, _ := io.ReadAll(b)
 						body = string(raw)

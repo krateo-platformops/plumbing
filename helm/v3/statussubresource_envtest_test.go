@@ -59,6 +59,15 @@ status:
   conditions: null
   storedVersions: null
 `,
+		// A Node keeps `status` on create (nodeStrategy.PrepareForCreate), and has a status subresource.
+		"templates/node.yaml": `apiVersion: v1
+kind: Node
+metadata:
+  name: {{ .Release.Name }}-node
+status:
+  capacity:
+    cpu: "4"
+`,
 		"templates/pre.yaml":  hookDoc("pre", "pre-upgrade", "pre"),
 		"templates/post.yaml": hookDoc("post", "post-upgrade", "post"),
 		"templates/inst.yaml": hookDoc("inst", "post-install", "inst"),
@@ -390,4 +399,141 @@ func TestEnvtest_StatusSubresource_UpgradeFromFailedPath(t *testing.T) {
 
 func plainGVR() schema.GroupVersionResource {
 	return schema.GroupVersionResource{Group: "nosub.krateo.io", Version: "v1", Resource: "plains"}
+}
+
+func nodePath(rel string) string { return "/api/v1/nodes/" + rel + "-node" }
+
+func (e *statusEnv) nodeCPU(t *testing.T, rel string) string {
+	t.Helper()
+	n, err := e.h.kube.CoreV1().Nodes().Get(context.Background(), rel+"-node", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	q := n.Status.Capacity["cpu"]
+	return q.String()
+}
+
+func (e *statusEnv) deleteNode(t *testing.T, rel string) {
+	t.Helper()
+	if err := e.h.kube.CoreV1().Nodes().Delete(context.Background(), rel+"-node", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// createsWithStatus asserts exactly one POST created the node and its body carries the status.
+func createsWithStatus(t *testing.T, what string, reqs []recordedReq) {
+	t.Helper()
+	var posts []recordedReq
+	for _, r := range reqs {
+		if r.method == http.MethodPost && r.path == "/api/v1/nodes" {
+			posts = append(posts, r)
+		}
+	}
+	if len(posts) != 1 {
+		t.Fatalf("%s: POSTs to /api/v1/nodes = %d, want 1: %v", what, len(posts), posts)
+	}
+	if !strings.Contains(posts[0].body, `"capacity"`) {
+		t.Errorf("%s: the create dropped the rendered status: %s", what, posts[0].body)
+	}
+}
+
+// A Node keeps `status` on create, so an object the merge creates is sent as rendered, on every path.
+func TestEnvtest_StatusSubresource_ACreateKeepsItsStatus_Reconcile(t *testing.T) {
+	e := newStatusEnv(t)
+	rel := "stcreate"
+	e.install(t, rel)
+	if got := e.nodeCPU(t, rel); got != "4" {
+		t.Fatalf("control: the install must create the node with its status, capacity cpu = %q", got)
+	}
+	e.deleteNode(t, rel)
+	p := e.reconcile(t, rel, e.chartURL, nil)
+	if p.err != nil {
+		t.Fatal(p.err)
+	}
+	createsWithStatus(t, "reconcile", p.reqs)
+	if got := e.nodeCPU(t, rel); got != "4" {
+		t.Errorf("live node capacity cpu = %q, want the rendered 4", got)
+	}
+	// Control: the created node is settled, and its status is left out of the patch.
+	for i := 0; i < 2; i++ {
+		again := e.reconcile(t, rel, e.chartURL, nil)
+		if again.err != nil {
+			t.Fatal(again.err)
+		}
+		if n := len(patches(again.reqs, nodePath(rel))); n != 0 {
+			t.Errorf("settled pass %d sent %d PATCH(es) to the node, want 0", i+1, n)
+		}
+	}
+}
+
+func TestEnvtest_StatusSubresource_ACreateKeepsItsStatus_Heal(t *testing.T) {
+	e := newStatusEnv(t)
+	rel := "stcheal"
+	e.install(t, rel)
+	vals := map[string]any{"short": "hl", "pre": "bad"}
+	if err := e.h.upgrade(rel, vals); err == nil {
+		t.Fatal("control: the pre-upgrade hook must fail")
+	}
+	e.deleteNode(t, rel)
+	e.rec.start()
+	res := e.h.heal(t, rel, vals)
+	reqs := e.rec.stop()
+	if h := res.FailedReleaseHeal; h.Err != nil || h.Created != 1 {
+		t.Errorf("heal = %+v, want the node created", h)
+	}
+	createsWithStatus(t, "heal", reqs)
+	if got := e.nodeCPU(t, rel); got != "4" {
+		t.Errorf("live node capacity cpu = %q, want the rendered 4", got)
+	}
+}
+
+func TestEnvtest_StatusSubresource_ACreateKeepsItsStatus_RetryFailedInstall(t *testing.T) {
+	e := newStatusEnv(t)
+	rel := "stcretry"
+	e.h.first(t, rel, e.chartURL, map[string]any{"inst": "bad"})
+	e.deleteNode(t, rel)
+	e.rec.start()
+	_, err := e.h.retry(rel, e.chartURL, map[string]any{"short": "rt"})
+	reqs := e.rec.stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	createsWithStatus(t, "retry", reqs)
+	if got := e.nodeCPU(t, rel); got != "4" {
+		t.Errorf("live node capacity cpu = %q, want the rendered 4", got)
+	}
+}
+
+func TestEnvtest_StatusSubresource_ACreateKeepsItsStatus_UpgradeFromFailed(t *testing.T) {
+	e := newStatusEnv(t)
+	rel := "stcrec"
+	e.install(t, rel)
+	if err := e.h.upgrade(rel, map[string]any{"short": "up", "post": "bad"}); err == nil {
+		t.Fatal("control: the post-upgrade hook must fail")
+	}
+	e.deleteNode(t, rel)
+	// Upgrade itself, not Reconcile: Reconcile heals first, which would create the node before the
+	// upgrade's objects step (appliedrecord.go) sees it.
+	e.rec.start()
+	err := e.h.upgrade(rel, map[string]any{"short": "up2", "post": "bad"})
+	reqs := e.rec.stop()
+	if err == nil {
+		t.Fatal("control: the post-upgrade hook must fail again")
+	}
+	p := pass{reqs: reqs}
+	var posts int
+	for _, r := range p.reqs {
+		if r.method == http.MethodPost && r.path == "/api/v1/nodes" {
+			posts++
+			if !strings.Contains(r.body, `"capacity"`) {
+				t.Errorf("a create dropped the rendered status: %s", r.body)
+			}
+		}
+	}
+	if posts == 0 {
+		t.Fatal("no create reached /api/v1/nodes")
+	}
+	if got := e.nodeCPU(t, rel); got != "4" {
+		t.Errorf("live node capacity cpu = %q, want the rendered 4", got)
+	}
 }
