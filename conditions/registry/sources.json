@@ -16,7 +16,7 @@
   {
     "writer": "core-provider",
     "repo": "krateo-platformops/core-provider",
-    "commit": "a912b02366255ba26f5171dba304801ed0361eac",
+    "tag": "2.13.178",
     "path": "docs/cd-ready-reasons.registry.json",
     "sha256": "8dd8eb9c084c153ef38ee611b116e32cfde0786e03662741cc9670ddca47fcc3"
   },
