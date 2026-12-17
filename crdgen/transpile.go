@@ -61,7 +61,8 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 	// for the CRD: only a default that reaches it can fail generation.
 	specCheck := checkDefaults("spec schema", opts.SpecSchema, specSchema)
 
-	tr := &transpiler{refs: map[string]*schemas.Type{}, carried: map[*apiextensionsv1.JSON]*schemas.Type{}, target: target, hoisted: map[hoistKey]bool{}}
+	tr := &transpiler{refs: map[string]*schemas.Type{}, carried: map[*apiextensionsv1.JSON]*schemas.Type{}, target: target, hoisted: map[hoistKey]bool{},
+		vals: opts.ValuesDefaults, vpOK: true}
 	tr.collectRefs(specSchema)
 
 	specProps := rootObject(tr.transpile((*schemas.Type)(specSchema.ObjectAsType), "spec", map[string]bool{}))
@@ -187,6 +188,21 @@ type transpiler struct {
 	// hoisted onto. The apiserver prices a rule at its position in the CRD, which the hoist check
 	// cannot see, so validateDroppingHoisted removes the ones it refuses (plumbing#312).
 	hoisted map[hoistKey]bool
+	// substituted is every generated rule that reads a ValuesDefaults literal, keyed like hoisted.
+	// The ternary raises the estimated cost, so validateDroppingHoisted may drop one the apiserver
+	// refuses, with a warning, instead of failing generation (core-provider#962).
+	substituted map[hoistKey]bool
+	// vals is Options.ValuesDefaults; vp is the values path of the node being transpiled and vpOK is
+	// false beneath items / additionalProperties, which have no values path. ternary is set by the
+	// rule being built when it read a substituted literal. See valuesdefaults.go.
+	vals    map[string]any
+	vp      []string
+	vpOK    bool
+	ternary bool
+	// allOfDecl is the merge an allOf member is being absorbed into, valid at values-path depth
+	// allOfDepth: the member declares none of the properties its rules test, the merge does.
+	allOfDecl  *apiextensionsv1.JSONSchemaProps
+	allOfDepth int
 }
 
 type hoistKey struct{ path, rule string }
@@ -415,7 +431,7 @@ func (t *transpiler) transpile(node *schemas.Type, path string, stack map[string
 	case typ == schemas.TypeNameArray:
 		out.Type = "array"
 		if node.Items != nil {
-			out.Items = &apiextensionsv1.JSONSchemaPropsOrArray{Schema: t.transpile(node.Items, path+"[]", stack)}
+			out.Items = &apiextensionsv1.JSONSchemaPropsOrArray{Schema: t.transpileBelowValues(node.Items, path+"[]", stack)}
 		} else {
 			out.Items = &apiextensionsv1.JSONSchemaPropsOrArray{Schema: anyValue()}
 		}
@@ -465,6 +481,13 @@ func (t *transpiler) transpile(node *schemas.Type, path string, stack map[string
 	return out
 }
 
+// transpileBelowValues transpiles a node under items / additionalProperties, which has no values path.
+func (t *transpiler) transpileBelowValues(node *schemas.Type, path string, stack map[string]bool) *apiextensionsv1.JSONSchemaProps {
+	restore := t.suspendValues()
+	defer restore()
+	return t.transpile(node, path, stack)
+}
+
 // fillObject populates an object node's properties, required, and additionalProperties (map value).
 func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *schemas.Type, path string, stack map[string]bool) {
 	if len(node.Properties) > 0 {
@@ -475,7 +498,9 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
+			leave := t.enterKey(k)
 			child := t.transpile(node.Properties[k], path+"."+k, stack)
+			leave()
 			if child != nil {
 				out.Properties[k] = *child
 			}
@@ -498,7 +523,7 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 				// Pure map — value schema preserved (the old path collapsed this to RawExtension).
 				out.AdditionalProperties = &apiextensionsv1.JSONSchemaPropsOrBool{
 					Allows: true,
-					Schema: t.transpile(node.AdditionalProperties.Type, path+"{}", stack),
+					Schema: t.transpileBelowValues(node.AdditionalProperties.Type, path+"{}", stack),
 				}
 			}
 		case node.AdditionalProperties.IsBool && node.AdditionalProperties.Bool:
@@ -584,6 +609,13 @@ func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[strin
 	absorb := func(member int, n *schemas.Type) {
 		if n == nil {
 			return
+		}
+		// A member does not declare the properties its rules test; its parent's merge does (it holds
+		// the base node's, and the earlier members'). resolveDefault reads the declaration there.
+		if member >= 0 {
+			prev, prevDepth := t.allOfDecl, t.allOfDepth
+			t.allOfDecl, t.allOfDepth = merged, len(t.vp)
+			defer func() { t.allOfDecl, t.allOfDepth = prev, prevDepth }()
 		}
 		sub := t.transpile(n, path, stack)
 		if sub == nil {
@@ -1442,7 +1474,7 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 							continue
 						}
 						s, ok := sites[key]
-						if !ok || !t.hoisted[hoistKey{s.inputPath, s.rule}] {
+						if !ok || !(t.hoisted[hoistKey{s.inputPath, s.rule}] || t.substituted[hoistKey{s.inputPath, s.rule}]) {
 							continue
 						}
 						seen[key] = true
@@ -1467,6 +1499,12 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 		drop := map[string]bool{}
 		for _, c := range chosen {
 			drop[c.key] = true
+			if t.substituted[hoistKey{c.inputPath, c.rule}] {
+				t.warn(c.inputPath, KindConstraintDropped, fmt.Sprintf(
+					"generated rule %q, rewritten against ValuesDefaults, is refused at its position by the apiserver: %s -> dropped",
+					c.rule, c.body))
+				continue
+			}
 			t.warn(c.inputPath, KindConstraintDropped, fmt.Sprintf(
 				"x-kubernetes-validations rule %q hoisted from allOf is refused at its position by the apiserver: %s -> dropped",
 				c.rule, c.body))

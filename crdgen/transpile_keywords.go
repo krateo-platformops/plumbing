@@ -170,13 +170,25 @@ func (t *transpiler) emitDependentRequired(out *apiextensionsv1.JSONSchemaProps,
 			t.warn(path, KindConstraintDropped, "dependentRequired key not a usable CEL field -> dropped: "+p)
 			continue
 		}
+		trig := t.resolveDefault(out, p, false)
+		if trig.kind == vdUnusable {
+			t.warn(path, KindConstraintDropped, "dependentRequired for "+p+": "+trig.why+" -> dropped")
+			continue
+		}
 		conds := make([]string, 0, len(deps))
 		ok = true
+		unusable := ""
 		for _, d := range deps {
 			h, hok := celHas(d)
 			if !hok || !fieldAllowed(out, d) {
 				ok = false
 				break
+			}
+			switch dep := t.resolveDefault(out, d, false); dep.kind {
+			case vdPresent:
+				continue // values.yaml supplies it: satisfied, as in helm
+			case vdUnusable:
+				unusable = dep.why
 			}
 			conds = append(conds, h)
 		}
@@ -184,9 +196,20 @@ func (t *transpiler) emitDependentRequired(out *apiextensionsv1.JSONSchemaProps,
 			t.warn(path, KindConstraintDropped, "dependentRequired dependency not a usable CEL field -> dropped for "+p)
 			continue
 		}
-		t.addRule(out,
-			fmt.Sprintf("!%s || (%s)", trigger, strings.Join(conds, " && ")),
-			fmt.Sprintf("when %s is set, these must also be set: %s", p, strings.Join(deps, ", ")))
+		if unusable != "" {
+			t.warn(path, KindConstraintDropped, "dependentRequired for "+p+": "+unusable+" -> dropped")
+			continue
+		}
+		if len(conds) == 0 {
+			continue // every dependency is supplied by values.yaml: the rule is vacuous
+		}
+		msg := fmt.Sprintf("when %s is set, these must also be set: %s", p, strings.Join(deps, ", "))
+		if trig.kind == vdPresent {
+			// helm sees p (values.yaml sets it), so the dependencies are required unconditionally.
+			t.addRule(out, strings.Join(conds, " && "), msg)
+			continue
+		}
+		t.addRule(out, fmt.Sprintf("!%s || (%s)", trigger, strings.Join(conds, " && ")), msg)
 	}
 }
 
@@ -362,18 +385,25 @@ func (t *transpiler) emitIfThenElse(out *apiextensionsv1.JSONSchemaProps, node *
 		t.warn(path, KindConstraintDropped, "if/then/else on non-object -> dropped")
 		return
 	}
+	t.ternary = false
 	cond, dropped, ok := t.celCond(out, node.If, true)
+	condTernary := t.ternary
 	if !ok || len(dropped) > 0 {
-		t.warn(path, KindConstraintDropped, "if condition not expressible in CEL -> if/then/else dropped")
+		msg := "if condition not expressible in CEL -> if/then/else dropped"
+		if t.valuesOn() && len(dropped) > 0 {
+			msg += " (" + strings.Join(dropped, "; ") + ")"
+		}
+		t.warn(path, KindConstraintDropped, msg)
 		return
 	}
 	if cond == "" {
 		cond = "true" // a condition that checks nothing holds for every object
 	}
-	branch := func(b *schemas.Type, name, format string) {
+	branch := func(b *schemas.Type, name, format string, isThen bool) {
 		if b == nil {
 			return
 		}
+		t.ternary = false
 		cons, dropped, ok := t.celCond(out, b, false)
 		if !ok {
 			t.warn(path, KindConstraintDropped, name+" not expressible in CEL -> dropped")
@@ -382,12 +412,24 @@ func (t *transpiler) emitIfThenElse(out *apiextensionsv1.JSONSchemaProps, node *
 		for _, d := range dropped {
 			t.warn(path, KindConstraintDropped, fmt.Sprintf("%s: %s -> dropped", name, d))
 		}
-		if cons != "" {
-			t.addRule(out, fmt.Sprintf(format, cond, cons), "conditional constraint ("+name+")")
+		if cons == "" {
+			return
+		}
+		rule := fmt.Sprintf(format, cond, cons)
+		if t.valuesOn() && cond == "true" {
+			// The condition holds for every object, so then is unconditional and else never applies.
+			if !isThen {
+				return
+			}
+			rule = cons
+		}
+		t.addRule(out, rule, "conditional constraint ("+name+")")
+		if condTernary || t.ternary {
+			t.markSubstituted(path, rule)
 		}
 	}
-	branch(node.Then, "then", "!(%s) || (%s)")
-	branch(node.Else, "else", "(%s) || (%s)")
+	branch(node.Then, "then", "!(%s) || (%s)", true)
+	branch(node.Else, "else", "(%s) || (%s)", false)
 }
 
 // celCond turns a simple object schema (required, properties whose constraints celProperty
@@ -444,8 +486,15 @@ func (t *transpiler) celCond(out *apiextensionsv1.JSONSchemaProps, s *schemas.Ty
 		if !ok || !fieldAllowed(out, r) {
 			return "", nil, false
 		}
-		conj = append(conj, h)
 		known[r] = true
+		switch res := t.resolveDefault(out, r, false); res.kind {
+		case vdPresent:
+			continue // values.yaml supplies r: helm's required is satisfied, so is this
+		case vdUnusable:
+			dropped = append(dropped, fmt.Sprintf("required %q: %s", r, res.why))
+			continue
+		}
+		conj = append(conj, h)
 	}
 	for _, k := range sortedPropKeys(s.Properties) {
 		has, ok := celHas(k)
@@ -454,6 +503,20 @@ func (t *transpiler) celCond(out *apiextensionsv1.JSONSchemaProps, s *schemas.Ty
 		}
 		sel, _ := celSelf(k)
 		preds, why := celProperty(out.Properties[k], sel, s.Properties[k])
+		if why == "" && len(preds) > 0 {
+			switch res := t.resolveDefault(out, k, true); res.kind {
+			case vdScalar:
+				// The clause reads the merged value: the CR's, else values.yaml's. has() is true.
+				preds, why = celProperty(out.Properties[k], ternarySel(k, res.lit), s.Properties[k])
+				if why == "" {
+					t.ternary = true
+					conj = append(conj, strings.Join(preds, " && "))
+					continue
+				}
+			case vdUnusable:
+				why = res.why
+			}
+		}
 		switch {
 		case why != "":
 			dropped = append(dropped, fmt.Sprintf("property %q: %s", k, why))
