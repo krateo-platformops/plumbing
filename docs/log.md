@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-17 — jwtutil: validation requires exp (behaviour change)**:
+  `ValidateClaimsWithKeySource`, and so `Validate` and `ValidateWithKeySource`, parse with `jwt.WithExpirationRequired()`: golang-jwt v5 accepts a correctly signed token with no `exp` unless asked, so a never-expiring token would have validated at every hop. BEHAVIOUR: a token without `exp` is now `ErrTokenInvalid` (401), not `ErrKeyUnavailable` or `ErrTokenExpired`; any consumer that validates through jwtutil (every hop) refuses it from the version that carries this. authn always sets `exp` (`CreateToken` sets ExpiresAt = now + Duration), so no token it issues is refused. `CreateToken` also refuses `Duration <= 0` (it minted an already-expired token before). Tests in `jwtutil/validate_test.go` (`TestValidateRequiresExp`, `TestCreateTokenDuration`); the no-exp case fails with the option removed. Minor release.
+
 - **2026-12-17 — conditions/registry: the core-provider writer is re-pinned from commit a912b023 to tag 2.13.178 (test data only)**:
   `conditions/registry/sources.json` replaces the temporary `commit` pin (`a912b02366255ba26f5171dba304801ed0361eac`, #319) with `tag: 2.13.178`, the first core-provider release carrying core-provider#938 (`CompositionCRDTooLarge`, sinceVersion 2.13.178). The bytes are unchanged: sha256 `8dd8eb9c084c153ef38ee611b116e32cfde0786e03662741cc9670ddca47fcc3` at both refs, so `go generate` rewrote no writer file. No commit pin remains. The conditions tables do not move; no tag.
 

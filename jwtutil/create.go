@@ -97,7 +97,7 @@ type CreateTokenOptions struct {
 }
 
 // CreateToken generates a signed JWT token using the provided
-// username, group list, and expiration duration.
+// username, group list, and expiration duration, which must be positive.
 // The token is signed asymmetrically using the RS256 algorithm and the
 // supplied RSA private key, and carries a "kid" header identifying the key
 // so that JWKS-based validators (e.g. agentgateway) can select the matching
@@ -122,6 +122,10 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 
 	if !validPrincipals(opts.Principal, opts.Act) {
 		return "", fmt.Errorf("principal must be empty or one of human, agent, controller, service, on the token and on every actor")
+	}
+
+	if opts.Duration <= 0 {
+		return "", fmt.Errorf("duration must be positive")
 	}
 
 	now := time.Now()
