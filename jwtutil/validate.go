@@ -146,6 +146,9 @@ func notPublished(err error, token *jwt.Token) error {
 // signed with any other method (in particular symmetric HMAC) are rejected to
 // prevent algorithm-confusion attacks.
 //
+// The token must carry an "exp" claim: a correctly signed token without one is
+// refused with ErrTokenInvalid, since it would never expire.
+//
 // Prefer ValidateWithKeySource when the key comes from authn's JWKS endpoint;
 // this form is for callers holding a single key already.
 func Validate(publicKey *rsa.PublicKey, bearer string) (UserInfo, error) {
@@ -163,7 +166,9 @@ func Validate(publicKey *rsa.PublicKey, bearer string) (UserInfo, error) {
 //
 // As with Validate, only RS256 is accepted — a token offering any other
 // algorithm (notably symmetric HMAC) is rejected before the key is consulted,
-// which is what makes algorithm confusion impossible here.
+// which is what makes algorithm confusion impossible here. The token must also
+// carry an "exp" claim: one without it never expires, and is refused with
+// ErrTokenInvalid.
 //
 // Errors are separated by fault so callers can answer with the right status:
 // ErrTokenExpired and ErrTokenInvalid mean the caller's token is at fault
@@ -185,7 +190,8 @@ func ValidateWithKeySource(keys KeySource, bearer string, opts ...ValidateOption
 // does, with the same errors, and returns all of its verified claims: the
 // identity and, unlike ValidateWithKeySource, the registered claims such as
 // ExpiresAt. Use it when a decision depends on one of those, for example a
-// token issued from this one that must not outlive it.
+// token issued from this one that must not outlive it. Like them, it requires
+// "exp": a token without it is ErrTokenInvalid, so ExpiresAt is never nil here.
 func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...ValidateOption) (KrateoClaims, error) {
 	if keys == nil {
 		return KrateoClaims{}, fmt.Errorf("key source cannot be nil")
@@ -204,7 +210,7 @@ func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...Validate
 				return nil, notPublished(err, token)
 			}
 			return key, nil
-		}, jwt.WithLeeway(validationLeeway))
+		}, jwt.WithLeeway(validationLeeway), jwt.WithExpirationRequired())
 	if err != nil {
 		// Key-resolution failures surface through the keyfunc wrapped in the
 		// parse error. They are OUR fault, not the token's, so they must not be

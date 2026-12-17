@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,6 +42,15 @@ func jwksBody(t *testing.T, keys map[string]*rsa.PublicKey) string {
 
 func newToken(t *testing.T, key *rsa.PrivateKey, kid string, d time.Duration) string {
 	t.Helper()
+
+	if d <= 0 { // CreateToken refuses a non-positive duration: sign an expired token by hand
+		token, err := jwt.NewWithClaims(jwt.SigningMethodRS256, KrateoClaims{
+			UserInfo:         UserInfo{Username: "alice", Groups: []string{"admins"}},
+			RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(d))},
+		}).SignedString(key)
+		require.NoError(t, err)
+		return token
+	}
 
 	token, err := CreateToken(CreateTokenOptions{
 		Username:   "alice",

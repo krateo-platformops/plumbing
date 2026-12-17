@@ -39,6 +39,9 @@ func TestValidateClaimsRefusesLikeValidate(t *testing.T) {
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	mk := func(d time.Duration) string {
+		if d <= 0 {
+			return signedWithExp(t, key, "k", time.Now().Add(d))
+		}
 		tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{Username: "alice", Duration: d, KeyID: "k", PrivateKey: key})
 		require.NoError(t, err)
 		return tok

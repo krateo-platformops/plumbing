@@ -3,9 +3,11 @@ package jwtutil_test
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,14 +45,7 @@ func TestGetUserInfo(t *testing.T) {
 		{
 			title: "expired token",
 			prepare: func() string {
-				token, _ := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
-					Username:   "bob",
-					Groups:     []string{"users"},
-					Duration:   -time.Minute,
-					KeyID:      keyID,
-					PrivateKey: privateKey,
-				})
-				return token
+				return signedWithExp(t, privateKey, keyID, time.Now().Add(-time.Minute))
 			},
 			expectErr: true,
 		},
@@ -101,4 +96,105 @@ func TestValidateRejectsWrongKey(t *testing.T) {
 
 	_, err = jwtutil.Validate(&otherKey.PublicKey, token)
 	assert.ErrorIs(t, err, jwtutil.ErrTokenInvalid)
+}
+
+// signedWithExp signs, with key, a token CreateToken would not mint: its "exp"
+// is exp, which may be past, or absent when exp is the zero time.
+func signedWithExp(t *testing.T, key *rsa.PrivateKey, kid string, exp time.Time) string {
+	t.Helper()
+
+	rc := jwt.RegisteredClaims{Subject: "alice"}
+	if !exp.IsZero() {
+		rc.ExpiresAt = jwt.NewNumericDate(exp)
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwtutil.KrateoClaims{
+		UserInfo:         jwtutil.UserInfo{Username: "alice", Groups: []string{"admins"}},
+		RegisteredClaims: rc,
+	})
+	tok.Header["kid"] = kid
+	s, err := tok.SignedString(key)
+	require.NoError(t, err)
+	return s
+}
+
+// Every validator requires "exp": a correctly signed token without one would
+// never expire.
+func TestValidateRequiresExp(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	keys := jwtutil.NewStaticKeySource(&key.PublicKey)
+
+	tests := []struct {
+		name string
+		exp  time.Time
+		want error // nil: the token validates
+	}{
+		{name: "no exp", want: jwtutil.ErrTokenInvalid},
+		{name: "exp in the future (control)", exp: time.Now().Add(time.Minute)},
+		{name: "exp in the past", exp: time.Now().Add(-time.Minute), want: jwtutil.ErrTokenExpired},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := signedWithExp(t, key, "k", tc.exp)
+
+			validators := map[string]func() error{
+				"Validate": func() error {
+					_, err := jwtutil.Validate(&key.PublicKey, tok)
+					return err
+				},
+				"ValidateWithKeySource": func() error {
+					_, err := jwtutil.ValidateWithKeySource(keys, tok)
+					return err
+				},
+				"ValidateClaimsWithKeySource": func() error {
+					_, err := jwtutil.ValidateClaimsWithKeySource(keys, tok)
+					return err
+				},
+			}
+			for name, validate := range validators {
+				err := validate()
+				if tc.want == nil {
+					assert.NoError(t, err, name)
+					continue
+				}
+				assert.ErrorIs(t, err, tc.want, name)
+				// A missing exp is the token's fault, never the key source's or an expiry.
+				if errors.Is(tc.want, jwtutil.ErrTokenInvalid) {
+					assert.NotErrorIs(t, err, jwtutil.ErrTokenExpired, name)
+					assert.NotErrorIs(t, err, jwtutil.ErrKeyUnavailable, name)
+				}
+			}
+		})
+	}
+}
+
+// A token that would be born expired or without a lifetime is not minted.
+func TestCreateTokenDuration(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		duration time.Duration
+		wantErr  bool
+	}{
+		{name: "zero", duration: 0, wantErr: true},
+		{name: "negative", duration: -time.Minute, wantErr: true},
+		{name: "positive", duration: time.Minute},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
+				Username: "alice", Duration: tc.duration, KeyID: "k", PrivateKey: key,
+			})
+			if tc.wantErr {
+				assert.Error(t, err)
+				assert.Empty(t, tok)
+				return
+			}
+			require.NoError(t, err)
+			_, err = jwtutil.Validate(&key.PublicKey, tok)
+			assert.NoError(t, err)
+		})
+	}
 }
