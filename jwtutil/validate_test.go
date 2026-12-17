@@ -198,3 +198,47 @@ func TestCreateTokenDuration(t *testing.T) {
 		})
 	}
 }
+
+// Only RS256 validates: a token signed with the right key by another RSA
+// method, or by another family, is the token's fault (ErrTokenInvalid), never
+// the key source's.
+func TestValidateAcceptsRS256Only(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	keys := jwtutil.NewStaticKeySource(&key.PublicKey)
+
+	tests := []struct {
+		name   string
+		method jwt.SigningMethod
+		key    any
+		want   error // nil: the token validates
+	}{
+		{name: "RS256 (control)", method: jwt.SigningMethodRS256, key: key},
+		{name: "RS384", method: jwt.SigningMethodRS384, key: key, want: jwtutil.ErrTokenInvalid},
+		{name: "RS512", method: jwt.SigningMethodRS512, key: key, want: jwtutil.ErrTokenInvalid},
+		{name: "PS256", method: jwt.SigningMethodPS256, key: key, want: jwtutil.ErrTokenInvalid},
+		{name: "HS256", method: jwt.SigningMethodHS256, key: []byte("secret"), want: jwtutil.ErrTokenInvalid},
+		{name: "none", method: jwt.SigningMethodNone, key: jwt.UnsafeAllowNoneSignatureType, want: jwtutil.ErrTokenInvalid},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := jwt.NewWithClaims(tc.method, jwtutil.KrateoClaims{
+				UserInfo:         jwtutil.UserInfo{Username: "alice", Groups: []string{"admins"}},
+				RegisteredClaims: jwt.RegisteredClaims{Subject: "alice", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
+			})
+			tok.Header["kid"] = "k"
+			s, err := tok.SignedString(tc.key)
+			require.NoError(t, err)
+
+			_, err = jwtutil.ValidateWithKeySource(keys, s)
+			if tc.want == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, tc.want)
+			assert.NotErrorIs(t, err, jwtutil.ErrKeyUnavailable)
+			_, err = jwtutil.Validate(&key.PublicKey, s)
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}

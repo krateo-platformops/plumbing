@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-17 — jwtutil: validation accepts RS256 only (behaviour change)**:
+  `ValidateClaimsWithKeySource`, and so `Validate` and `ValidateWithKeySource`, parse with `jwt.WithValidMethods([]string{"RS256"})`, and the keyfunc checks the method is RS256 itself. The doc comments said only RS256 was accepted, but the keyfunc tested for the RSA family, so RS384 and RS512 tokens signed with the published key validated (measured by a downstream owner). BEHAVIOUR: a token signed RS384, RS512, PS256, HS256 or `none` is now `ErrTokenInvalid` (401), never `ErrKeyUnavailable`; previously RS384 and RS512 signed with the published key were accepted. authn signs RS256 only (`CreateToken`), so no legitimate token changes. Test `TestValidateAcceptsRS256Only` in `jwtutil/validate_test.go`; the RS384 and RS512 cases fail with the option and the stricter check removed. Minor release.
+
 - **2026-12-17 — jwtutil: validation requires exp (behaviour change)**:
   `ValidateClaimsWithKeySource`, and so `Validate` and `ValidateWithKeySource`, parse with `jwt.WithExpirationRequired()`: golang-jwt v5 accepts a correctly signed token with no `exp` unless asked, so a never-expiring token would have validated at every hop. BEHAVIOUR: a token without `exp` is now `ErrTokenInvalid` (401), not `ErrKeyUnavailable` or `ErrTokenExpired`; any consumer that validates through jwtutil (every hop) refuses it from the version that carries this. authn always sets `exp` (`CreateToken` sets ExpiresAt = now + Duration), so no token it issues is refused. `CreateToken` also refuses `Duration <= 0` (it minted an already-expired token before). Tests in `jwtutil/validate_test.go` (`TestValidateRequiresExp`, `TestCreateTokenDuration`); the no-exp case fails with the option removed. Minor release.
 

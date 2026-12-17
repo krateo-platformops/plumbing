@@ -143,8 +143,8 @@ func notPublished(err error, token *jwt.Token) error {
 
 // Validate parses and verifies the given bearer token against the supplied
 // RSA public key. Only the RS256 asymmetric algorithm is accepted; tokens
-// signed with any other method (in particular symmetric HMAC) are rejected to
-// prevent algorithm-confusion attacks.
+// signed with any other method (RS384 and RS512 included, and in particular
+// symmetric HMAC) are rejected to prevent algorithm-confusion attacks.
 //
 // The token must carry an "exp" claim: a correctly signed token without one is
 // refused with ErrTokenInvalid, since it would never expire.
@@ -165,7 +165,8 @@ func Validate(publicKey *rsa.PublicKey, bearer string) (UserInfo, error) {
 // caches it, so key rotation needs no redeploy of the validating component.
 //
 // As with Validate, only RS256 is accepted — a token offering any other
-// algorithm (notably symmetric HMAC) is rejected before the key is consulted,
+// algorithm (RS384 and RS512 included, notably symmetric HMAC) is rejected
+// before the key is consulted,
 // which is what makes algorithm confusion impossible here. The token must also
 // carry an "exp" claim: one without it never expires, and is refused with
 // ErrTokenInvalid.
@@ -199,7 +200,9 @@ func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...Validate
 
 	tok, err := jwt.ParseWithClaims(bearer, &KrateoClaims{},
 		func(token *jwt.Token) (any, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
+			// WithValidMethods already refuses everything but RS256; this is
+			// the same check again, in case the option is ever dropped.
+			if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok || token.Method != jwt.SigningMethodRS256 {
 				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 			}
 			// A non-string or absent kid becomes "", which a single-key set
@@ -210,7 +213,8 @@ func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...Validate
 				return nil, notPublished(err, token)
 			}
 			return key, nil
-		}, jwt.WithLeeway(validationLeeway), jwt.WithExpirationRequired())
+		}, jwt.WithValidMethods([]string{"RS256"}),
+		jwt.WithLeeway(validationLeeway), jwt.WithExpirationRequired())
 	if err != nil {
 		// Key-resolution failures surface through the keyfunc wrapped in the
 		// parse error. They are OUR fault, not the token's, so they must not be
