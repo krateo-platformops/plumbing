@@ -77,29 +77,36 @@ func TestCreateTokenCarriesAuthTime(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// CreateToken won't vouch for an authentication that hasn't happened: later
-// than now plus the 5s leeway, or later than the token's own iat.
-func TestCreateTokenRefusesAnAuthTimeFromTheFuture(t *testing.T) {
+// CreateToken accepts an AuthTime up to the 5s leeway after the token's own
+// iat (clock skew between the identity provider and authn), and refuses a later
+// one. Each case's time is a function of the `now` taken in its own subtest.
+// The boundary is checked exactly on the validator's side, where iat is known;
+// here iat is taken inside CreateToken, so the refusals sit a margin past it.
+func TestCreateTokenAuthTimeSkew(t *testing.T) {
 	key := authTimeKey(t)
-	// Each case's time is a function of the `now` taken in its own subtest, so a slow
-	// run can't turn "inside the leeway" into "past it".
 	for name, tc := range map[string]struct {
 		at      func(now time.Time) time.Time
 		refused bool
 	}{
 		"control: a minute ago":                {func(n time.Time) time.Time { return n.Add(-time.Minute) }, false},
 		"control: a second ago":                {func(n time.Time) time.Time { return n.Add(-time.Second) }, false},
-		"after iat, inside the leeway":         {func(n time.Time) time.Time { return n.Add(3 * time.Second) }, true},
-		"after iat, just past the leeway":      {func(n time.Time) time.Time { return n.Add(7 * time.Second) }, true},
-		"far in the future":                    {func(n time.Time) time.Time { return n.Add(time.Hour) }, true},
+		"3s of skew is accepted":               {func(n time.Time) time.Time { return n.Add(3 * time.Second) }, false},
+		"control: at +5s is accepted":          {func(n time.Time) time.Time { return n.Add(5 * time.Second) }, false},
+		"7s ahead is refused":                  {func(n time.Time) time.Time { return n.Add(7 * time.Second) }, true},
+		"far in the future is refused":         {func(n time.Time) time.Time { return n.Add(time.Hour) }, true},
 		"control: the zero time leaves it out": {func(time.Time) time.Time { return time.Time{} }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := jwtutil.CreateToken(authTimeOpts(key, tc.at(time.Now())))
+			now := time.Now()
+			token, err := jwtutil.CreateToken(authTimeOpts(key, tc.at(now)))
 			if tc.refused {
 				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
+				return
+			}
+			require.NoError(t, err)
+			// Never clamped or rewritten: the claim is the value given, in whole seconds.
+			if at := tc.at(now); !at.IsZero() {
+				assert.Contains(t, claimsOf(t, token), `"auth_time":`+strconv.FormatInt(at.Unix(), 10))
 			}
 		})
 	}
@@ -124,22 +131,29 @@ func signedAuthTime(t *testing.T, key *rsa.PrivateKey, iat, authTime time.Time) 
 	return s
 }
 
-// A validated token never has an auth_time after its iat. The tokens below are
-// correctly signed (the control parses them with the raw JWT library), so only
-// the validator's own check refuses them.
-func TestValidateRefusesAnAuthTimeAfterIat(t *testing.T) {
+// A validated token's auth_time is at most the 5s leeway after its iat. The
+// tokens below are correctly signed (the control parses them with the raw JWT
+// library), so only the validator's own check refuses them. Every token is
+// signed inside its subtest, from the `now` taken there.
+func TestValidateAuthTimeSkew(t *testing.T) {
 	key := authTimeKey(t)
 	keys := jwtutil.NewStaticKeySource(&key.PublicKey)
-	// Every token is signed inside its subtest, from the `now` taken there.
+	iatOf := func(now time.Time) time.Time { return now.Add(-time.Minute) }
+	after := func(d time.Duration) func(time.Time) time.Time {
+		return func(n time.Time) time.Time { return iatOf(n).Add(d) }
+	}
+	noIat := func(time.Time) time.Time { return time.Time{} }
 	for name, tc := range map[string]struct {
 		iat, authTime func(now time.Time) time.Time
 		refused       bool
 	}{
-		"control: auth_time before iat": {minute, hourBeforeIat, false},
-		"control: auth_time == iat":     {minute, atIat, false},
-		"auth_time after iat":           {minute, func(n time.Time) time.Time { return minute(n).Add(10 * time.Second) }, true},
-		"auth_time long after iat":      {minute, func(n time.Time) time.Time { return minute(n).Add(time.Hour) }, true},
-		"auth_time with no iat":         {func(time.Time) time.Time { return time.Time{} }, minute, true},
+		"control: an hour before iat": {iatOf, after(-time.Hour), false},
+		"control: auth_time == iat":   {iatOf, after(0), false},
+		"3s of skew is accepted":      {iatOf, after(3 * time.Second), false},
+		"control: exactly +5s":        {iatOf, after(5 * time.Second), false},
+		"6s is refused":               {iatOf, after(6 * time.Second), true},
+		"an hour after is refused":    {iatOf, after(time.Hour), true},
+		"auth_time with no iat":       {noIat, iatOf, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			now := time.Now()
@@ -147,18 +161,15 @@ func TestValidateRefusesAnAuthTimeAfterIat(t *testing.T) {
 			_, rawErr := jwt.Parse(token, func(*jwt.Token) (any, error) { return &key.PublicKey, nil }, jwt.WithValidMethods([]string{"RS256"}))
 			require.NoError(t, rawErr, "the signature and exp are good")
 
-			_, err := jwtutil.ValidateClaimsWithKeySource(keys, token)
+			claims, err := jwtutil.ValidateClaimsWithKeySource(keys, token)
 			if tc.refused {
 				assert.ErrorIs(t, err, jwtutil.ErrTokenInvalid)
 			} else {
-				assert.NoError(t, err)
+				require.NoError(t, err)
+				assert.Equal(t, tc.authTime(now).Unix(), claims.AuthTime.Unix(), "returned as signed")
 			}
 			_, err = jwtutil.Validate(&key.PublicKey, token)
 			assert.Equal(t, tc.refused, err != nil, "Validate agrees")
 		})
 	}
 }
-
-func minute(now time.Time) time.Time        { return now.Add(-time.Minute) }
-func atIat(now time.Time) time.Time         { return minute(now) }
-func hourBeforeIat(now time.Time) time.Time { return minute(now).Add(-time.Hour) }

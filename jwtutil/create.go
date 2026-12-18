@@ -102,11 +102,13 @@ type CreateTokenOptions struct {
 	// AuthTime is when the person last authenticated at the identity provider,
 	// signed in as the OIDC "auth_time" claim (a NumericDate, whole seconds).
 	// The zero time leaves the claim out: the token's claims are then exactly
-	// what they were before the option existed. CreateToken refuses an
-	// AuthTime later than now plus the validation leeway (5s), and one later
-	// than the token's own "iat": a token can't vouch for an authentication
-	// that hasn't happened yet. Set it only from a verified source, such as a
-	// validated ID token's auth_time, never from "iat".
+	// what they were before the option existed. One rule: AuthTime may be at
+	// most the validation leeway (5s) after the token's own "iat", which
+	// absorbs clock skew between the identity provider and authn; a later one
+	// is refused, since a token can't vouch for an authentication that hasn't
+	// happened yet. The value is never clamped or rewritten. Set it only from
+	// a verified source, such as a validated ID token's auth_time, never from
+	// "iat".
 	AuthTime time.Time
 }
 
@@ -146,12 +148,9 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 
 	var authTime *jwt.NumericDate
 	if !opts.AuthTime.IsZero() {
-		if opts.AuthTime.After(now.Add(validationLeeway)) {
-			return "", fmt.Errorf("auth time %s is in the future", opts.AuthTime.UTC().Format(time.RFC3339))
-		}
 		authTime = jwt.NewNumericDate(opts.AuthTime)
-		if authTime.After(jwt.NewNumericDate(now).Time) {
-			return "", fmt.Errorf("auth time %s is after the token's issue time", opts.AuthTime.UTC().Format(time.RFC3339))
+		if authTime.After(jwt.NewNumericDate(now).Add(validationLeeway)) {
+			return "", fmt.Errorf("auth time %s is more than %s after the token's issue time", opts.AuthTime.UTC().Format(time.RFC3339), validationLeeway)
 		}
 	}
 
