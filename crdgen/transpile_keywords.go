@@ -170,7 +170,7 @@ func (t *transpiler) emitDependentRequired(out *apiextensionsv1.JSONSchemaProps,
 			t.warn(path, KindConstraintDropped, "dependentRequired key not a usable CEL field -> dropped: "+p)
 			continue
 		}
-		trig := t.resolveDefault(out, p, false)
+		trig := t.resolveDefault(out, p, useTrigger)
 		if trig.kind == vdUnusable {
 			t.warn(path, KindConstraintDropped, "dependentRequired for "+p+": "+trig.why+" -> dropped")
 			continue
@@ -184,7 +184,7 @@ func (t *transpiler) emitDependentRequired(out *apiextensionsv1.JSONSchemaProps,
 				ok = false
 				break
 			}
-			switch dep := t.resolveDefault(out, d, false); dep.kind {
+			switch dep := t.resolveDefault(out, d, usePresence); dep.kind {
 			case vdPresent:
 				continue // values.yaml supplies it: satisfied, as in helm
 			case vdUnusable:
@@ -487,7 +487,11 @@ func (t *transpiler) celCond(out *apiextensionsv1.JSONSchemaProps, s *schemas.Ty
 			return "", nil, false
 		}
 		known[r] = true
-		switch res := t.resolveDefault(out, r, false); res.kind {
+		use := usePresence
+		if isIf {
+			use = useTrigger
+		}
+		switch res := t.resolveDefault(out, r, use); res.kind {
 		case vdPresent:
 			continue // values.yaml supplies r: helm's required is satisfied, so is this
 		case vdUnusable:
@@ -504,7 +508,7 @@ func (t *transpiler) celCond(out *apiextensionsv1.JSONSchemaProps, s *schemas.Ty
 		sel, _ := celSelf(k)
 		preds, why := celProperty(out.Properties[k], sel, s.Properties[k])
 		if why == "" && len(preds) > 0 {
-			switch res := t.resolveDefault(out, k, true); res.kind {
+			switch res := t.resolveDefault(out, k, useRead); res.kind {
 			case vdScalar:
 				// The clause reads the merged value: the CR's, else values.yaml's. has() is true.
 				preds, why = celProperty(out.Properties[k], ternarySel(k, res.lit), s.Properties[k])

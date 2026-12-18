@@ -27,6 +27,11 @@ const (
 	// and arguably worse for an author, because valid input is rejected.
 	KindAcceptanceNarrowed WarningKind = "AcceptanceNarrowed"
 
+	// KindSatisfiedByValues: a `required` key is supplied by Options.ValuesDefaults, so helm's merged
+	// values satisfy it and the CRD does not require it (core-provider#962). The CRD accepts a CR
+	// that omits the key, as helm does; nothing the chart accepts is refused.
+	KindSatisfiedByValues WarningKind = "SatisfiedByValues"
+
 	// KindDefaultDropped: a `default` the schema declares is not applied.
 	KindDefaultDropped WarningKind = "DefaultDropped"
 

@@ -507,9 +507,11 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 		}
 	}
 	if len(node.Required) > 0 {
-		req := append([]string(nil), node.Required...)
+		req := t.requiredNotSuppliedByValues(append([]string(nil), node.Required...), path)
 		sort.Strings(req)
-		out.Required = req
+		if len(req) > 0 {
+			out.Required = req
+		}
 	}
 	if node.AdditionalProperties != nil {
 		switch {
@@ -1474,7 +1476,14 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 							continue
 						}
 						s, ok := sites[key]
-						if !ok || !(t.hoisted[hoistKey{s.inputPath, s.rule}] || t.substituted[hoistKey{s.inputPath, s.rule}]) {
+						if !ok {
+							continue
+						}
+						hk := hoistKey{s.inputPath, s.rule}
+						// A hoisted rule is dropped on any refusal (plumbing#312). A rule rewritten against
+						// ValuesDefaults only on a BUDGET refusal (cost or length): the ternary is the one thing it adds, and a
+						// compile error in it is a generator bug that must fail generation, not loosen the CRD.
+						if !(t.hoisted[hk] || (t.substituted[hk] && isBudgetRefusal(e))) {
 							continue
 						}
 						seen[key] = true
@@ -1533,6 +1542,19 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 // isTotalCostRefusal reports the apiserver's refusal that a rule contributed to the schema-wide cost
 // total, as opposed to its own cost. The apiserver emits both as field.Forbidden with no code or
 // constant to tell them apart, so this matches the stable stem of its message; a test pins it.
+// The apiserver's budget refusals, by message stem (pinned by tests): a rule's estimated cost, the
+// schema-wide total, and the length of the expression. The ternary a ValuesDefaults read adds can push
+// a rule over any of them; a compile error is none of them.
+const (
+	costRefusalStem = "estimated rule cost exceeds budget"
+	sizeRefusalStem = "expression code point size exceeds limit"
+)
+
+// isBudgetRefusal reports a refusal because a rule is too costly or too long, as opposed to wrong.
+func isBudgetRefusal(e *field.Error) bool {
+	return isTotalCostRefusal(e) || strings.Contains(e.Detail, costRefusalStem) || strings.Contains(e.Detail, sizeRefusalStem)
+}
+
 func isTotalCostRefusal(e *field.Error) bool {
 	return strings.Contains(e.Detail, "contributed to estimated rule cost total")
 }

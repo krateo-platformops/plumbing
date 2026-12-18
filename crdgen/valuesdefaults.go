@@ -35,6 +35,17 @@ import (
 //     emitted and a warning names the path and the reason. It is never treated as "not defaulted",
 //     which would be the stricter-than-helm case.
 
+// vdUse is how a rule uses a key: only to test that it is present (a `then` requirement, a
+// dependency, structural `required`), as the TRIGGER of a rule (an `if` that requires it, the key of a
+// dependentRequired), or to read its value.
+type vdUse int
+
+const (
+	usePresence vdUse = iota
+	useTrigger
+	useRead
+)
+
 // vdKind is how a ValuesDefaults entry reads in a generated rule.
 type vdKind int
 
@@ -102,9 +113,8 @@ func (t *transpiler) valuesPath(key string) string {
 	return strings.Join(append(append([]string(nil), t.vp...), key), ".")
 }
 
-// resolveDefault classifies the ValuesDefaults entry for key under out. forRead is true when the
-// rule reads the VALUE of the property (a const/enum/bound), false when it only tests presence.
-func (t *transpiler) resolveDefault(out *apiextensionsv1.JSONSchemaProps, key string, forRead bool) vdResolution {
+// resolveDefault classifies the ValuesDefaults entry for key under out, for the given use.
+func (t *transpiler) resolveDefault(out *apiextensionsv1.JSONSchemaProps, key string, use vdUse) vdResolution {
 	v, ok := t.valueAt(key)
 	if !ok {
 		return vdResolution{}
@@ -119,15 +129,18 @@ func (t *transpiler) resolveDefault(out *apiextensionsv1.JSONSchemaProps, key st
 			"nullable or not declared, so a null in the CR (which deletes the default in helm) cannot be told from the key being absent"}
 	}
 	if v == nil {
-		// helm (3.20) keeps a null from values.yaml on merge: the key is PRESENT, with no value to read.
-		// (A null in the CR deletes the default instead, but the apiserver prunes it before any rule.)
-		if forRead {
-			return vdResolution{kind: vdUnusable, why: where + " is null in values.yaml: the key is present in helm's merged values " +
-				"but holds no value a rule can compare"}
+		// A null from values.yaml: helm 3.20 keeps it (the key is PRESENT, with no value to read), helm 4
+		// skips it (the key is ABSENT). Both are looser-or-equal for a requirement, so a presence test in
+		// a consequence reads it as present. Neither reading is safe to encode where the null decides
+		// WHETHER a rule applies (a trigger) or what a rule compares (a read): there the rule is not
+		// emitted. (A null in the CR deletes the default instead, but the apiserver prunes it before any rule.)
+		if use != usePresence {
+			return vdResolution{kind: vdUnusable, why: where + " is null in values.yaml: helm 3 keeps the key and helm 4 skips it, " +
+				"so a rule that depends on it being set or on its value cannot be encoded for both"}
 		}
 		return vdResolution{kind: vdPresent}
 	}
-	if !forRead {
+	if use != useRead {
 		return vdResolution{kind: vdPresent}
 	}
 	switch v.(type) {
@@ -172,6 +185,9 @@ func defaultLiteral(decl apiextensionsv1.JSONSchemaProps, v any) (string, string
 			return lit, ""
 		}
 	case schemas.TypeNameInteger, schemas.TypeNameNumber:
+		if exceedsSafeInt(v) {
+			return mismatch()
+		}
 		f, ok := toFloat(v)
 		if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
 			return mismatch()
@@ -246,4 +262,42 @@ func (t *transpiler) markSubstituted(path, rule string) {
 		t.substituted = map[hoistKey]bool{}
 	}
 	t.substituted[hoistKey{path, rule}] = true
+}
+
+// exceedsSafeInt reports a Go integer a float64 cannot hold exactly (helm's values are float64, and a
+// literal that rounds would compare against the wrong number).
+func exceedsSafeInt(v any) bool {
+	const lim = 1 << 53
+	switch x := v.(type) {
+	case int:
+		return x > lim || x < -lim
+	case int64:
+		return x > lim || x < -lim
+	case uint:
+		return x > lim
+	case uint64:
+		return x > lim
+	}
+	return false
+}
+
+// requiredNotSuppliedByValues removes from a node's structural `required` every key ValuesDefaults
+// supplies (to anything, null, "", [], {}, 0 and false included: helm checks `required` on the merged
+// values, where the key is present), and reports each as KindSatisfiedByValues. Under the same path
+// rules as the CEL: every parent a map, nothing below items/additionalProperties. A null counts as
+// present: helm 3 keeps it, and helm 4 would refuse the CR where the CRD now accepts, which is looser.
+func (t *transpiler) requiredNotSuppliedByValues(req []string, path string) []string {
+	if !t.valuesOn() {
+		return req
+	}
+	kept := req[:0]
+	for _, r := range req {
+		if _, ok := t.valueAt(r); ok {
+			t.warn(path, KindSatisfiedByValues, fmt.Sprintf(
+				"required %q is supplied by ValuesDefaults %q, so helm's merged values satisfy it: not required by the CRD", r, t.valuesPath(r)))
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept
 }

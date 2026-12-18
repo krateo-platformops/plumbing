@@ -636,9 +636,13 @@ func TestValuesDefaults_NoValuesPathBelowItemsOrAdditionalProperties(t *testing.
 	})
 }
 
-// A rule the substitution pushes over the apiserver's cost limit is dropped with a warning; it never
-// fails generation. The enum is sized to the largest list the apiserver accepts WITHOUT ValuesDefaults,
-// so the ternary is the only reason the rewritten rule is refused.
+// A rule the substitution pushes over a budget the apiserver enforces is dropped with a warning; it
+// never fails generation. The enum is sized to the largest list the apiserver accepts WITHOUT
+// ValuesDefaults, so the ternary is the only reason the rewritten rule is refused. The budget reached
+// here is the expression LENGTH (100000 code points): a rewritten rule sits on a path of properties
+// only (nothing below items/additionalProperties is rewritten), where nothing multiplies its estimated
+// cost, so no schema within the CRD size limit pushes it over the COST budget; the cost stems are pinned
+// by TestValuesDefaults_BudgetStemsArePinned instead.
 func TestValuesDefaults_CostOverBudgetIsDroppedWithWarning(t *testing.T) {
 	schema := func(n int) string {
 		var es []string
@@ -703,10 +707,316 @@ func TestValuesDefaults_AuthoredRulesUntouched(t *testing.T) {
 	schema := `{"type":"object","properties":{"mode":{"type":"string"},"x":{"type":"string"}},"required":["x"],
 	  "x-kubernetes-validations":[{"rule":"has(self.mode)","message":"mode"}]}`
 	nilCRD, _ := vdGen(t, schema, nil)
-	vdCRD, _ := vdGen(t, schema, m{"mode": "b", "x": "d"})
+	vdCRD, _ := vdGen(t, schema, m{"mode": "b"})
 	a, _ := json.Marshal(nilCRD.Spec.Versions[0].Schema)
 	b, _ := json.Marshal(vdCRD.Spec.Versions[0].Schema)
 	if string(a) != string(b) {
 		t.Errorf("ValuesDefaults changed an authored rule or a native keyword:\n%s\n%s", a, b)
+	}
+}
+
+func vdHasWarning(ws []Warning, kind WarningKind, substrs ...string) bool {
+	for _, w := range ws {
+		if w.Kind != kind {
+			continue
+		}
+		ok := true
+		for _, s := range substrs {
+			ok = ok && strings.Contains(w.String(), s)
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// A structural `required` key that values.yaml supplies is satisfied in helm's merged values, so the
+// CRD must not require it (core-provider#962).
+func TestValuesDefaults_StructuralRequired(t *testing.T) {
+	runVDCases(t, []vdCase{
+		{
+			name: "root: required showback, supplied",
+			schema: `{"type":"object","properties":{"showback":{"type":"object","properties":{"url":{"type":"string"}}},"name":{"type":"string"}},
+			  "required":["showback"]}`,
+			defaults: m{"showback": m{"url": "u"}},
+			crs: []vdCR{
+				{"absent", m{}, true, true},
+				{"equal to the default", m{"showback": m{"url": "u"}}, true, true},
+				{"different", m{"showback": m{"url": "v"}}, true, true},
+				{"empty", m{"showback": m{}}, true, true},
+			},
+		},
+		{
+			name: "a required key with no default stays required",
+			schema: `{"type":"object","properties":{"showback":{"type":"object","properties":{"url":{"type":"string"}}},"name":{"type":"string"}},
+			  "required":["showback","name"]}`,
+			defaults: m{"showback": m{"url": "u"}},
+			crs: []vdCR{
+				{"absent", m{}, false, false},
+				{"name set", m{"name": "n"}, true, true},
+			},
+		},
+		{
+			name: "nested: a.required [b], a.b supplied",
+			schema: `{"type":"object","properties":{"a":{"type":"object","properties":{"b":{"type":"string"},"c":{"type":"string"}},
+			  "required":["b","c"]}}}`,
+			defaults: m{"a": m{"b": "v"}},
+			crs: []vdCR{
+				{"a empty: c is still required", m{"a": m{}}, false, false},
+				{"a with c", m{"a": m{"c": "1"}}, true, true},
+				{"b set, c set", m{"a": m{"b": "x", "c": "1"}}, true, true},
+			},
+		},
+		{
+			name:     "nested: only the supplied key",
+			schema:   `{"type":"object","properties":{"a":{"type":"object","properties":{"b":{"type":"string"}},"required":["b"]}}}`,
+			defaults: m{"a": m{"b": "v"}},
+			crs: []vdCR{
+				{"a empty", m{"a": m{}}, true, true},
+				{"a omitted", m{}, true, true},
+			},
+		},
+		{
+			name:     "present: empty string",
+			schema:   `{"type":"object","properties":{"k":{"type":"string"}},"required":["k"]}`,
+			defaults: m{"k": ""},
+			crs:      []vdCR{{"absent", m{}, true, true}},
+		},
+		{
+			name:     "present: empty list",
+			schema:   `{"type":"object","properties":{"k":{"type":"array","items":{"type":"string"}}},"required":["k"]}`,
+			defaults: m{"k": []any{}},
+			crs:      []vdCR{{"absent", m{}, true, true}},
+		},
+		{
+			name:     "present: empty map",
+			schema:   `{"type":"object","properties":{"k":{"type":"object","properties":{"z":{"type":"string"}}}},"required":["k"]}`,
+			defaults: m{"k": m{}},
+			crs:      []vdCR{{"absent", m{}, true, true}},
+		},
+		{
+			name:     "present: zero",
+			schema:   `{"type":"object","properties":{"k":{"type":"integer"}},"required":["k"]}`,
+			defaults: m{"k": 0},
+			crs:      []vdCR{{"absent", m{}, true, true}},
+		},
+		{
+			name:     "present: false",
+			schema:   `{"type":"object","properties":{"k":{"type":"boolean"}},"required":["k"]}`,
+			defaults: m{"k": false},
+			crs:      []vdCR{{"absent", m{}, true, true}},
+		},
+		{
+			// helm 3 keeps a null from values.yaml (present); helm 4 skips it. The CRD does not require it.
+			name:     "null in values.yaml: looser-or-equal",
+			schema:   `{"type":"object","properties":{"k":{"description":"any"}},"required":["k"]}`,
+			defaults: m{"k": nil},
+			crs:      []vdCR{{"absent", m{}, true, true}},
+		},
+		{
+			name:     "key not in values: stays required",
+			schema:   `{"type":"object","properties":{"k":{"type":"string"}},"required":["k"]}`,
+			defaults: m{"other": "x"},
+			crs:      []vdCR{{"absent", m{}, false, false}, {"set", m{"k": "1"}, true, true}},
+		},
+	})
+
+	t.Run("one warning per dropped key, and nil keeps the requirement", func(t *testing.T) {
+		schema := `{"type":"object","properties":{"showback":{"type":"object"},"name":{"type":"string"}},"required":["showback","name"]}`
+		crd, ws := vdGen(t, schema, m{"showback": m{"url": "u"}})
+		if got := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Required; strings.Join(got, ",") != "name" {
+			t.Errorf("required = %v, want [name]", got)
+		}
+		if !vdHasWarning(ws, KindSatisfiedByValues, `required "showback"`, `ValuesDefaults "showback"`) || vdHasWarning(ws, KindSatisfiedByValues, `"name"`) {
+			t.Errorf("warnings = %v", ws)
+		}
+		if KindSatisfiedByValues.LosesEnforcement() {
+			t.Error("a requirement values.yaml satisfies is not a lost enforcement (Strict must not refuse it)")
+		}
+		crd, ws = vdGen(t, schema, nil)
+		if got := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Required; strings.Join(got, ",") != "name,showback" || len(ws) != 0 {
+			t.Errorf("nil: required = %v warnings = %v", got, ws)
+		}
+	})
+
+	// Below items and additionalProperties there is no values path. The defaults here are a MAP at the
+	// list's path (invalid for helm, so generation only): a guard-less walk would find `k` in it.
+	t.Run("below items and additionalProperties required is unchanged", func(t *testing.T) {
+		for name, schema := range map[string]string{
+			"items":                `{"type":"object","properties":{"l":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"k":{"type":"string"}},"required":["k"]}}}}`,
+			"additionalProperties": `{"type":"object","properties":{"l":{"type":"object","maxProperties":5,"additionalProperties":{"type":"object","properties":{"k":{"type":"string"}},"required":["k"]}}}}`,
+		} {
+			crd, ws := vdGen(t, schema, m{"l": m{"k": "v"}})
+			l := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["l"]
+			elem := l.AdditionalProperties
+			var req []string
+			if l.Items != nil {
+				req = l.Items.Schema.Required
+			} else {
+				req = elem.Schema.Required
+			}
+			if strings.Join(req, ",") != "k" || vdHasWarning(ws, KindSatisfiedByValues) {
+				t.Errorf("%s: required = %v warnings = %v", name, req, ws)
+			}
+		}
+	})
+	runVDCases(t, []vdCase{{
+		name:     "items: the element's required is enforced",
+		schema:   `{"type":"object","properties":{"l":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"k":{"type":"string"}},"required":["k"]}}}}`,
+		defaults: m{"l": []any{m{"k": "v"}}},
+		crs: []vdCR{
+			{"element without k", m{"l": []any{m{}}}, false, false},
+			{"element with k", m{"l": []any{m{"k": "1"}}}, true, true},
+		},
+	}})
+}
+
+// A null in values.yaml does not decide WHETHER a rule applies: helm 3 keeps it (present), helm 4 skips
+// it (absent), so as a trigger the rule is not emitted, with a warning.
+func TestValuesDefaults_NullTriggerIsNotEncoded(t *testing.T) {
+	runVDCases(t, []vdCase{
+		{
+			name: "if-required trigger",
+			schema: `{"type":"object","properties":{"x":{"description":"any"},"y":{"type":"string"}},
+			  "if":{"required":["x"]},"then":{"required":["y"]}}`,
+			defaults: m{"x": nil},
+			warn:     []string{`required "x"`, "null in values.yaml"},
+			rules:    rules(),
+			crs: []vdCR{
+				// helm 3.20 keeps the null, so x is present and y is required; helm 4 would accept.
+				{"absent: helm 3 refuses, the CRD is looser (helm 4 accepts)", m{}, false, true},
+				{"y set", m{"y": "1"}, true, true},
+			},
+		},
+		{
+			name: "dependentRequired trigger",
+			schema: `{"type":"object","properties":{"p":{"description":"any"},"a":{"type":"string"}},
+			  "dependentRequired":{"p":["a"]}}`,
+			defaults: m{"p": nil},
+			warn:     []string{"dependentRequired for p", "null in values.yaml"},
+			rules:    rules(),
+			crs: []vdCR{
+				{"absent: helm 3 refuses, the CRD is looser (helm 4 accepts)", m{}, false, true},
+				{"a set", m{"a": "1"}, true, true},
+			},
+		},
+		{
+			// a null DEPENDENCY is a consequence: present, so it is satisfied.
+			name: "dependentRequired dependency",
+			schema: `{"type":"object","properties":{"p":{"type":"string"},"a":{"description":"any"}},
+			  "dependentRequired":{"p":["a"]}}`,
+			defaults: m{"a": nil},
+			rules:    rules(),
+			crs:      []vdCR{{"p set", m{"p": "1"}, true, true}},
+		},
+	})
+}
+
+// A default string is rendered into CEL, so every character a CEL string treats specially must round-trip:
+// the CR that omits the key and the CR that sets it to the default must behave the same in helm and the CRD.
+func TestValuesDefaults_StringDefaultEscaping(t *testing.T) {
+	for name, lit := range map[string]string{
+		"double quote": `a"b`,
+		"backslash":    `a\b`,
+		"newline":      "a\nb",
+		"angle amp":    `<a&b>`,
+		"non-ascii":    "é😀",
+		"single quote": `it's`,
+		"backtick":     "`x`",
+		"dollar":       "$x ${y}",
+		"trailing bs":  `a\`,
+		"unicode esc":  `A`,
+		"all":          "\"\\\n<&>é😀'`$",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _ := json.Marshal(lit)
+			schema := `{"type":"object","properties":{"mode":{"type":"string"},"x":{"type":"string"}},
+			  "if":{"properties":{"mode":{"const":` + string(b) + `}}},"then":{"required":["x"]}}`
+			runVDCases(t, []vdCase{{
+				name: name, schema: schema, defaults: m{"mode": lit},
+				crs: []vdCR{
+					{"absent: mode is the default, the condition holds", m{}, false, false},
+					{"equal to the default", m{"mode": lit}, false, false},
+					{"different", m{"mode": lit + "z"}, true, true},
+					{"empty", m{"mode": ""}, true, true},
+					{"absent, x set", m{"x": "1"}, true, true},
+				},
+			}})
+		})
+	}
+}
+
+// The substituted-rule fallback is for COST refusals only: a CEL compile error in a rewritten rule is a
+// generator bug and must fail generation as it does without ValuesDefaults.
+func TestValuesDefaults_OnlyCostRefusalsAreDropped(t *testing.T) {
+	// An int list against a double property does not type-check in CEL.
+	schema := `{"type":"object","properties":{"r":{"type":"number"},"x":{"type":"string"}},
+	  "if":{"properties":{"r":{"enum":[1,2]}}},"then":{"required":["x"]}}`
+	for name, d := range map[string]map[string]any{"nil": nil, "ValuesDefaults": {"r": 1}} {
+		_, _, err := GenerateWithDiagnostics(Options{Group: "g.io", Version: "v1", Kind: "P", SpecSchema: []byte(schema), ValuesDefaults: d})
+		if err == nil {
+			t.Errorf("%s: a CEL compile error in a generated rule must fail generation", name)
+		}
+	}
+	// The cost arm is TestValuesDefaults_CostOverBudgetIsDroppedWithWarning.
+}
+
+// The element's rule is per item: below `items` there is no values path, even where values.yaml holds
+// a map with the element's key names at the list's path.
+func TestValuesDefaults_ItemsRuleUnchanged(t *testing.T) {
+	schema := `{"type":"object","properties":{"l":{"type":"array","maxItems":5,"items":{"type":"object","properties":{
+	  "op":{"type":"string","maxLength":10},"values":{"type":"array","maxItems":5,"items":{"type":"string","maxLength":10}}},
+	  "if":{"properties":{"op":{"enum":["In","NotIn"]}},"required":["op"]},"then":{"required":["values"]}}}}}`
+	rulesOf := func(d map[string]any) []string {
+		crd, _ := vdGen(t, schema, d)
+		return vdRules2(crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["l"].Items.Schema)
+	}
+	want := rulesOf(nil)
+	if len(want) != 1 {
+		t.Fatalf("baseline rules = %v", want)
+	}
+	if got := rulesOf(m{"l": m{"op": "In"}}); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("rule below items changed:\n got %q\nwant %q", got, want)
+	}
+}
+
+func vdRules2(n *apiextensionsv1.JSONSchemaProps) []string {
+	var out []string
+	for _, r := range n.XValidations {
+		out = append(out, r.Rule)
+	}
+	return out
+}
+
+// An integer a float64 cannot hold exactly is not rendered (it would compare against the wrong number).
+func TestValuesDefaults_UnsafeIntegerIsNotSubstituted(t *testing.T) {
+	schema := `{"type":"object","properties":{"n":{"type":"integer"},"x":{"type":"string"}},
+	  "if":{"properties":{"n":{"const":1}}},"then":{"required":["x"]}}`
+	_, ws := vdGen(t, schema, m{"n": int64(1<<53 + 1)})
+	if !vdHasWarning(ws, KindConstraintDropped, "does not match the declared type") {
+		t.Errorf("warnings = %v", ws)
+	}
+}
+
+// The stems isBudgetRefusal matches are the apiserver's own words: pin them against real refusals.
+func TestValuesDefaults_BudgetStemsArePinned(t *testing.T) {
+	// A rule under two unbounded maps: refused on its own estimated cost.
+	_, _, err := GenerateWithDiagnostics(Options{Group: "g.io", Version: "v1", Kind: "P", SpecSchema: []byte(
+		`{"type":"object","properties":{"m":{"type":"object","additionalProperties":{"type":"object","properties":{
+		  "op":{"type":"string"},"values":{"type":"array","items":{"type":"string"}}},
+		  "if":{"properties":{"op":{"enum":["In","NotIn"]}},"required":["op"]},"then":{"required":["values"]}}}}}`)})
+	if err == nil || !strings.Contains(err.Error(), costRefusalStem) {
+		t.Errorf("the apiserver's cost refusal no longer contains %q: %v", costRefusalStem, err)
+	}
+	var es []string
+	for i := 0; i < 20000; i++ {
+		es = append(es, `"`+strconv.Itoa(i)+`"`)
+	}
+	_, _, err = GenerateWithDiagnostics(Options{Group: "g.io", Version: "v1", Kind: "P", SpecSchema: []byte(
+		`{"type":"object","properties":{"mode":{"type":"string"},"x":{"type":"string"}},"if":{"properties":{"mode":{"enum":[` +
+			strings.Join(es, ",") + `]}}},"then":{"required":["x"]}}`)})
+	if err == nil || !strings.Contains(err.Error(), sizeRefusalStem) {
+		t.Errorf("the apiserver's length refusal no longer contains %q: %v", sizeRefusalStem, err)
 	}
 }

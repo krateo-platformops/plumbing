@@ -59,8 +59,11 @@ type Options struct {
 	//     a ConstraintDropped warning names the path and the reason;
 	//   - a rewritten rule the apiserver refuses on cost is dropped with a warning, never a failure.
 	//
-	// Only generated rules change: authored x-kubernetes-validations and native keywords (required,
-	// enum, minLength, ...) are untouched. Paths below `items` or `additionalProperties` have no
+	// A structural `required` key that ValuesDefaults supplies (to anything but absent: null, "", [],
+	// {}, 0 and false count) is not required by the CRD, with a SatisfiedByValues warning per key.
+	//
+	// Otherwise only generated rules change: authored x-kubernetes-validations and the other native
+	// keywords (enum, minLength, ...) are untouched. Paths below `items` or `additionalProperties` have no
 	// values path and are never rewritten. Values must be JSON-shaped (map[string]any, []any, string,
 	// bool, numbers). A null value is PRESENT, not absent: helm 3.20 keeps a null from values.yaml
 	// when it merges (only a null in the user's values deletes a default), so `required` is satisfied
