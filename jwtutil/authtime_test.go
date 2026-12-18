@@ -81,23 +81,27 @@ func TestCreateTokenCarriesAuthTime(t *testing.T) {
 // than now plus the 5s leeway, or later than the token's own iat.
 func TestCreateTokenRefusesAnAuthTimeFromTheFuture(t *testing.T) {
 	key := authTimeKey(t)
+	// Each case's time is a function of the `now` taken in its own subtest, so a slow
+	// run can't turn "inside the leeway" into "past it".
 	for name, tc := range map[string]struct {
-		at      time.Time
+		at      func(now time.Time) time.Time
 		refused bool
 	}{
-		"control: a minute ago":                {time.Now().Add(-time.Minute), false},
-		"control: now":                         {time.Now().Add(-time.Second), false},
-		"after iat, inside the leeway":         {time.Now().Add(3 * time.Second), true},
-		"after iat, just past the leeway":      {time.Now().Add(7 * time.Second), true},
-		"far in the future":                    {time.Now().Add(time.Hour), true},
-		"control: the zero time leaves it out": {time.Time{}, false},
+		"control: a minute ago":                {func(n time.Time) time.Time { return n.Add(-time.Minute) }, false},
+		"control: a second ago":                {func(n time.Time) time.Time { return n.Add(-time.Second) }, false},
+		"after iat, inside the leeway":         {func(n time.Time) time.Time { return n.Add(3 * time.Second) }, true},
+		"after iat, just past the leeway":      {func(n time.Time) time.Time { return n.Add(7 * time.Second) }, true},
+		"far in the future":                    {func(n time.Time) time.Time { return n.Add(time.Hour) }, true},
+		"control: the zero time leaves it out": {func(time.Time) time.Time { return time.Time{} }, false},
 	} {
-		_, err := jwtutil.CreateToken(authTimeOpts(key, tc.at))
-		if tc.refused {
-			assert.Error(t, err, name)
-		} else {
-			assert.NoError(t, err, name)
-		}
+		t.Run(name, func(t *testing.T) {
+			_, err := jwtutil.CreateToken(authTimeOpts(key, tc.at(time.Now())))
+			if tc.refused {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
 	}
 }
 
@@ -126,27 +130,35 @@ func signedAuthTime(t *testing.T, key *rsa.PrivateKey, iat, authTime time.Time) 
 func TestValidateRefusesAnAuthTimeAfterIat(t *testing.T) {
 	key := authTimeKey(t)
 	keys := jwtutil.NewStaticKeySource(&key.PublicKey)
-	iat := time.Now().Add(-time.Minute)
+	// Every token is signed inside its subtest, from the `now` taken there.
 	for name, tc := range map[string]struct {
-		token   string
-		refused bool
+		iat, authTime func(now time.Time) time.Time
+		refused       bool
 	}{
-		"control: auth_time before iat": {signedAuthTime(t, key, iat, iat.Add(-time.Hour)), false},
-		"control: auth_time == iat":     {signedAuthTime(t, key, iat, iat), false},
-		"auth_time after iat":           {signedAuthTime(t, key, iat, iat.Add(10*time.Second)), true},
-		"auth_time long after iat":      {signedAuthTime(t, key, iat, iat.Add(time.Hour)), true},
-		"auth_time with no iat":         {signedAuthTime(t, key, time.Time{}, iat), true},
+		"control: auth_time before iat": {minute, hourBeforeIat, false},
+		"control: auth_time == iat":     {minute, atIat, false},
+		"auth_time after iat":           {minute, func(n time.Time) time.Time { return minute(n).Add(10 * time.Second) }, true},
+		"auth_time long after iat":      {minute, func(n time.Time) time.Time { return minute(n).Add(time.Hour) }, true},
+		"auth_time with no iat":         {func(time.Time) time.Time { return time.Time{} }, minute, true},
 	} {
-		_, rawErr := jwt.Parse(tc.token, func(*jwt.Token) (any, error) { return &key.PublicKey, nil }, jwt.WithValidMethods([]string{"RS256"}))
-		require.NoError(t, rawErr, "%s: the signature and exp are good", name)
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			token := signedAuthTime(t, key, tc.iat(now), tc.authTime(now))
+			_, rawErr := jwt.Parse(token, func(*jwt.Token) (any, error) { return &key.PublicKey, nil }, jwt.WithValidMethods([]string{"RS256"}))
+			require.NoError(t, rawErr, "the signature and exp are good")
 
-		_, err := jwtutil.ValidateClaimsWithKeySource(keys, tc.token)
-		if tc.refused {
-			assert.ErrorIs(t, err, jwtutil.ErrTokenInvalid, name)
-		} else {
-			assert.NoError(t, err, name)
-		}
-		_, err = jwtutil.Validate(&key.PublicKey, tc.token)
-		assert.Equal(t, tc.refused, err != nil, "%s: Validate agrees", name)
+			_, err := jwtutil.ValidateClaimsWithKeySource(keys, token)
+			if tc.refused {
+				assert.ErrorIs(t, err, jwtutil.ErrTokenInvalid)
+			} else {
+				assert.NoError(t, err)
+			}
+			_, err = jwtutil.Validate(&key.PublicKey, token)
+			assert.Equal(t, tc.refused, err != nil, "Validate agrees")
+		})
 	}
 }
+
+func minute(now time.Time) time.Time        { return now.Add(-time.Minute) }
+func atIat(now time.Time) time.Time         { return minute(now) }
+func hourBeforeIat(now time.Time) time.Time { return minute(now).Add(-time.Hour) }
