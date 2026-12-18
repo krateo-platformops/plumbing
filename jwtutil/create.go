@@ -74,6 +74,11 @@ func validActor(a *Actor) bool {
 type KrateoClaims struct {
 	UserInfo
 	jwt.RegisteredClaims
+	// AuthTime is the OIDC "auth_time" claim: when the person last
+	// authenticated at the identity provider (OpenID Connect Core §2), as
+	// verified by the issuer, never the token's own issue time. Nil, and
+	// omitted from the token, on one that doesn't carry it.
+	AuthTime *jwt.NumericDate `json:"auth_time,omitempty"`
 }
 
 type CreateTokenOptions struct {
@@ -94,6 +99,15 @@ type CreateTokenOptions struct {
 	// only when it is given its own names (WithAudience, WithRequiredAudience):
 	// one that isn't accepts such a token as any other.
 	Audience []string
+	// AuthTime is when the person last authenticated at the identity provider,
+	// signed in as the OIDC "auth_time" claim (a NumericDate, whole seconds).
+	// The zero time leaves the claim out: the token's claims are then exactly
+	// what they were before the option existed. CreateToken refuses an
+	// AuthTime later than now plus the validation leeway (5s), and one later
+	// than the token's own "iat": a token can't vouch for an authentication
+	// that hasn't happened yet. Set it only from a verified source, such as a
+	// validated ID token's auth_time, never from "iat".
+	AuthTime time.Time
 }
 
 // CreateToken generates a signed JWT token using the provided
@@ -130,6 +144,17 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 
 	now := time.Now()
 
+	var authTime *jwt.NumericDate
+	if !opts.AuthTime.IsZero() {
+		if opts.AuthTime.After(now.Add(validationLeeway)) {
+			return "", fmt.Errorf("auth time %s is in the future", opts.AuthTime.UTC().Format(time.RFC3339))
+		}
+		authTime = jwt.NewNumericDate(opts.AuthTime)
+		if authTime.After(jwt.NewNumericDate(now).Time) {
+			return "", fmt.Errorf("auth time %s is after the token's issue time", opts.AuthTime.UTC().Format(time.RFC3339))
+		}
+	}
+
 	claims := KrateoClaims{
 		UserInfo: UserInfo{
 			Username:  opts.Username,
@@ -144,6 +169,7 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 			NotBefore: jwt.NewNumericDate(now),
 			Subject:   opts.Username,
 		},
+		AuthTime: authTime,
 	}
 	if len(opts.Audience) > 0 {
 		for _, a := range opts.Audience {
