@@ -43,6 +43,35 @@ type Options struct {
 	// different case, the one #48 calls fine as a warning. The zero value keeps today's behaviour:
 	// a dropped restriction is a warning.
 	Strict bool
+
+	// ValuesDefaults is the chart's values.yaml as a map. When set, the CEL rules crdgen GENERATES
+	// (if/then/else, dependentRequired) are evaluated against the CR merged with these values, as
+	// helm does before it validates values.schema.json (core-provider#962). Without it a rule is
+	// evaluated on the raw CR, so the CRD can refuse a CR that helm accepts because values.yaml
+	// supplies the key the rule requires or tests.
+	//
+	// The criterion is that the CRD is never stricter than helm; looser is acceptable and visible:
+	//   - a presence test of a key values.yaml sets (to anything, `null`, `""`, `[]`, `{}`, `0` and
+	//     `false` included) is true, and a requirement that becomes true is not emitted;
+	//   - a read of a scalar default becomes (has(self.k) ? self.k : <literal>);
+	//   - a rule that cannot be evaluated with merged semantics (a condition on a list or map
+	//     default, a default of the wrong type, a nullable or undeclared property) is not emitted, and
+	//     a ConstraintDropped warning names the path and the reason;
+	//   - a rewritten rule the apiserver refuses on cost is dropped with a warning, never a failure.
+	//
+	// A structural `required` key that ValuesDefaults supplies (to anything but absent: null, "", [],
+	// {}, 0 and false count) is not required by the CRD, with a SatisfiedByValues warning per key.
+	//
+	// Otherwise only generated rules change: authored x-kubernetes-validations and the other native
+	// keywords (enum, minLength, ...) are untouched. Paths below `items` or `additionalProperties` have no
+	// values path and are never rewritten. Values must be JSON-shaped (map[string]any, []any, string,
+	// bool, numbers). A null value is PRESENT, not absent: helm 3.20 keeps a null from values.yaml
+	// when it merges (only a null in the user's values deletes a default), so `required` is satisfied
+	// by it; a rule that would read it is not emitted, with a warning.
+	//
+	// nil (the zero value) leaves the output byte-identical. A non-nil map, even an empty one,
+	// also folds constant parts of a generated rule (`!(true) || x` becomes `x`).
+	ValuesDefaults map[string]any
 }
 
 // Generate transpiles the Options' JSON Schemas into a Kubernetes CustomResourceDefinition (YAML).
