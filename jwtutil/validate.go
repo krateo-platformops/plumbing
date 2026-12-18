@@ -193,6 +193,8 @@ func ValidateWithKeySource(keys KeySource, bearer string, opts ...ValidateOption
 // ExpiresAt. Use it when a decision depends on one of those, for example a
 // token issued from this one that must not outlive it. Like them, it requires
 // "exp": a token without it is ErrTokenInvalid, so ExpiresAt is never nil here.
+// AuthTime is nil on a token without "auth_time"; one whose auth_time is more than
+// the 5s leeway after its iat (or that has no iat) is ErrTokenInvalid.
 func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...ValidateOption) (KrateoClaims, error) {
 	if keys == nil {
 		return KrateoClaims{}, fmt.Errorf("key source cannot be nil")
@@ -242,6 +244,14 @@ func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...Validate
 	// A signed token whose actor chain is malformed names no one reliably:
 	// refuse it rather than attribute its requests to an empty actor.
 	if !validActor(claims.Act) {
+		return KrateoClaims{}, ErrTokenInvalid
+	}
+
+	// An authentication can't come after the token that vouches for it, give or
+	// take validationLeeway, which is there for clock skew between the identity
+	// provider that stamped auth_time and the issuer that stamped iat. A token
+	// with an auth_time and no iat can't be checked, and is refused too.
+	if claims.AuthTime != nil && (claims.IssuedAt == nil || claims.AuthTime.After(claims.IssuedAt.Add(validationLeeway))) {
 		return KrateoClaims{}, ErrTokenInvalid
 	}
 
