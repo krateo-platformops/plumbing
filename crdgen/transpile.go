@@ -74,7 +74,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 	// Every stamp is reported as a warning (plumbing#84), and Options.NoParentDefaults turns the
 	// stamping off for a consumer whose `default`s describe rather than instruct.
 	if !opts.NoParentDefaults {
-		for _, p := range materializeDefaultedParents(specProps, "spec") {
+		for _, p := range materializeDefaultedParents(specProps, "spec", tr.relaxedRequired) {
 			tr.warnings = append(tr.warnings, Warning{Path: p, Kind: KindParentDefaulted,
 				Message: "given default {} so its nested defaults apply when it is omitted; the apiserver " +
 					"stores the defaulted values in every object that omits it (set Options.NoParentDefaults to disable)"})
@@ -195,10 +195,14 @@ type transpiler struct {
 	// vals is Options.ValuesDefaults; vp is the values path of the node being transpiled and vpOK is
 	// false beneath items / additionalProperties, which have no values path. ternary is set by the
 	// rule being built when it read a substituted literal. See valuesdefaults.go.
-	vals    map[string]any
-	vp      []string
-	vpOK    bool
-	ternary bool
+	vals map[string]any
+	// relaxedRequired is, per node path, every key requiredNotSuppliedByValues dropped from its
+	// structural `required`. The ParentDefaulted stamp reads the AUTHORED required set (the kept
+	// keys plus these), so values never make a parent eligible. Nil without ValuesDefaults.
+	relaxedRequired map[string][]string
+	vp              []string
+	vpOK            bool
+	ternary         bool
 	// allOfDecl is the merge an allOf member is being absorbed into, valid at values-path depth
 	// allOfDepth: the member declares none of the properties its rules test, the merge does.
 	allOfDecl  *apiextensionsv1.JSONSchemaProps
@@ -507,7 +511,13 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 		}
 	}
 	if len(node.Required) > 0 {
-		req := t.requiredNotSuppliedByValues(append([]string(nil), node.Required...), path)
+		req, dropped := t.requiredNotSuppliedByValues(append([]string(nil), node.Required...), path)
+		if len(dropped) > 0 {
+			if t.relaxedRequired == nil {
+				t.relaxedRequired = map[string][]string{}
+			}
+			t.relaxedRequired[path] = append(t.relaxedRequired[path], dropped...)
+		}
 		sort.Strings(req)
 		if len(req) > 0 {
 			out.Required = req

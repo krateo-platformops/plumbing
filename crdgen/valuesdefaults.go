@@ -286,18 +286,22 @@ func exceedsSafeInt(v any) bool {
 // values, where the key is present), and reports each as KindSatisfiedByValues. Under the same path
 // rules as the CEL: every parent a map, nothing below items/additionalProperties. A null counts as
 // present: helm 3 keeps it, and helm 4 would refuse the CR where the CRD now accepts, which is looser.
-func (t *transpiler) requiredNotSuppliedByValues(req []string, path string) []string {
+//
+// It returns the keys it kept and the keys it dropped: the caller records the dropped ones, because
+// the authored required set still decides whether a parent may be given a default.
+func (t *transpiler) requiredNotSuppliedByValues(req []string, path string) (kept, dropped []string) {
 	if !t.valuesOn() {
-		return req
+		return req, nil
 	}
-	kept := req[:0]
+	kept = req[:0]
 	for _, r := range req {
 		if _, ok := t.valueAt(r); ok {
 			t.warn(path, KindSatisfiedByValues, fmt.Sprintf(
 				"required %q is supplied by ValuesDefaults %q, so helm's merged values satisfy it: not required by the CRD", r, t.valuesPath(r)))
+			dropped = append(dropped, r)
 			continue
 		}
 		kept = append(kept, r)
 	}
-	return kept
+	return kept, dropped
 }
