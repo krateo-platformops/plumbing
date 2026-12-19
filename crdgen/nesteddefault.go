@@ -36,13 +36,33 @@ import (
 // sorted. The stamp changes what the apiserver stores for an omitted field, and once a defaulted
 // value is persisted it cannot be told apart from an authored one (plumbing#84), so a caller needs a
 // census of where it happened rather than having to re-screen every schema by hand.
-func materializeDefaultedParents(schema *apiextensionsv1.JSONSchemaProps, path string) []string {
-	stamped := materializeAt(schema, path)
+//
+// `relaxed` is every key Options.ValuesDefaults dropped from a node's structural `required`, by the
+// node's TRANSPILER path (items are "[]", where the reported path says "[*]"). Eligibility is decided
+// on the AUTHORED required set, the schema's own plus these: a values-driven generation may relax
+// `required`, but it must never ADD a default, and dropping a key would otherwise make a parent
+// "safe" that is not safe without the values. nil means ValuesDefaults was not given.
+func materializeDefaultedParents(schema *apiextensionsv1.JSONSchemaProps, path string, relaxed map[string][]string) []string {
+	stamped := materializeAt(schema, path, path, relaxed)
 	sort.Strings(stamped)
 	return stamped
 }
 
-func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path string) []string {
+// authoredRequired is the node's required set as the schema author wrote it: what is left in
+// schema.Required plus what ValuesDefaults dropped at rpath.
+func authoredRequired(schema *apiextensionsv1.JSONSchemaProps, rpath string, relaxed map[string][]string) map[string]bool {
+	required := map[string]bool{}
+	for _, r := range schema.Required {
+		required[r] = true
+	}
+	for _, r := range relaxed[rpath] {
+		required[r] = true
+	}
+	return required
+}
+
+// materializeAt: path is the reported (generated-CRD) path, rpath the same node's transpiler path.
+func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path, rpath string, relaxed map[string][]string) []string {
 	if schema == nil {
 		return nil
 	}
@@ -52,17 +72,14 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path string) []strin
 	// whether materializing it would satisfy an outer required property.
 	for name := range schema.Properties {
 		prop := schema.Properties[name]
-		stamped = append(stamped, materializeAt(&prop, path+"."+name)...)
+		stamped = append(stamped, materializeAt(&prop, path+"."+name, rpath+"."+name, relaxed)...)
 		schema.Properties[name] = prop
 	}
 	if schema.Items != nil && schema.Items.Schema != nil {
-		stamped = append(stamped, materializeAt(schema.Items.Schema, path+"[*]")...)
+		stamped = append(stamped, materializeAt(schema.Items.Schema, path+"[*]", rpath+"[]", relaxed)...)
 	}
 
-	required := map[string]bool{}
-	for _, r := range schema.Required {
-		required[r] = true
-	}
+	required := authoredRequired(schema, rpath, relaxed)
 
 	for name := range schema.Properties {
 		prop := schema.Properties[name]
@@ -73,7 +90,7 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path string) []strin
 		if prop.Type != "object" || prop.Default != nil {
 			continue
 		}
-		if !hasDefaultedDescendant(&prop) || !safeToMaterialize(&prop) {
+		if !hasDefaultedDescendant(&prop, rpath+"."+name, relaxed) || !safeToMaterialize(&prop, rpath+"."+name, relaxed) {
 			continue
 		}
 		prop.Default = &apiextensionsv1.JSON{Raw: []byte("{}")}
@@ -95,11 +112,8 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path string) []strin
 // The depth-first walk in materializeDefaultedParents is what makes this cheap: by the time a parent
 // is evaluated, every child object has already had its own default decided, so `prop.Default != nil`
 // is an accurate answer to "will this exist".
-func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps) bool {
-	required := map[string]bool{}
-	for _, r := range schema.Required {
-		required[r] = true
-	}
+func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps, rpath string, relaxed map[string][]string) bool {
+	required := authoredRequired(schema, rpath, relaxed)
 
 	for name := range schema.Properties {
 		prop := schema.Properties[name]
@@ -113,7 +127,7 @@ func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps) bool {
 		if !required[name] {
 			continue
 		}
-		if hasDefaultedDescendant(&prop) {
+		if hasDefaultedDescendant(&prop, rpath+"."+name, relaxed) {
 			return true
 		}
 	}
@@ -143,6 +157,9 @@ func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps) bool {
 // Not "fixed" by synthesizing `{"name": <default>}` instead. That invents a value the author never
 // wrote into a field they marked required, which is precisely the field where guessing is least
 // welcome.
-func safeToMaterialize(schema *apiextensionsv1.JSONSchemaProps) bool {
-	return len(schema.Required) == 0
+//
+// "Any required property" means the AUTHORED set: a key ValuesDefaults dropped from `required` still
+// counts, or the values would make this parent eligible for a stamp it does not get without them.
+func safeToMaterialize(schema *apiextensionsv1.JSONSchemaProps, rpath string, relaxed map[string][]string) bool {
+	return len(authoredRequired(schema, rpath, relaxed)) == 0
 }
