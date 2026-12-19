@@ -90,7 +90,7 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path, rpath string, 
 		if prop.Type != "object" || prop.Default != nil {
 			continue
 		}
-		if !hasDefaultedDescendant(&prop, rpath+"."+name, relaxed) || !safeToMaterialize(&prop, rpath+"."+name, relaxed) {
+		if !hasDefaultedDescendant(&prop) || !safeToMaterialize(&prop, rpath+"."+name, relaxed) {
 			continue
 		}
 		prop.Default = &apiextensionsv1.JSON{Raw: []byte("{}")}
@@ -112,8 +112,14 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path, rpath string, 
 // The depth-first walk in materializeDefaultedParents is what makes this cheap: by the time a parent
 // is evaluated, every child object has already had its own default decided, so `prop.Default != nil`
 // is an accurate answer to "will this exist".
-func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps, rpath string, relaxed map[string][]string) bool {
-	required := authoredRequired(schema, rpath, relaxed)
+//
+// It reads the post-drop `required` and needs no authored set: it is only decisive for a node that
+// safeToMaterialize also accepts, which has no required key at all, so it never descends.
+func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps) bool {
+	required := map[string]bool{}
+	for _, r := range schema.Required {
+		required[r] = true
+	}
 
 	for name := range schema.Properties {
 		prop := schema.Properties[name]
@@ -127,7 +133,7 @@ func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps, rpath strin
 		if !required[name] {
 			continue
 		}
-		if hasDefaultedDescendant(&prop, rpath+"."+name, relaxed) {
+		if hasDefaultedDescendant(&prop) {
 			return true
 		}
 	}

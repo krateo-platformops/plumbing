@@ -323,7 +323,7 @@ func TestValuesDefaults_NeverAddsADefault_Invariant(t *testing.T) {
 			n := pdNodeAt(valSpec, w.Path)
 			cut := strings.LastIndexAny(w.Path, ".[")
 			if n == nil || cut < 0 || w.Path == "spec" || n.Type != "object" || len(n.Required) != 0 || n.Default != nil ||
-				!hasDefaultedDescendant(n, w.Path, nil) {
+				!hasDefaultedDescendant(n) {
 				continue
 			}
 			if parent := pdNodeAt(valSpec, w.Path[:cut]); parent == nil || pdRequired(parent, w.Path[cut+1:]) {
