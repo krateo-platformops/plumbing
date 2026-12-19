@@ -19,8 +19,15 @@ import (
 // pdSpec is the spec schema of the generated CRD.
 func pdSpec(t *testing.T, schema string, defaults map[string]any) (*apiextensionsv1.JSONSchemaProps, []Warning, error) {
 	t.Helper()
+	return pdSpecOpts(t, schema, defaults, false)
+}
+
+// pdSpecOpts: noParentDefaults turns the ParentDefaulted stamp off, which leaves everything else
+// ValuesDefaults does (the required relaxation, the CEL) as the reference to compare against.
+func pdSpecOpts(t *testing.T, schema string, defaults map[string]any, noParentDefaults bool) (*apiextensionsv1.JSONSchemaProps, []Warning, error) {
+	t.Helper()
 	out, warns, err := GenerateWithDiagnostics(Options{Group: "composition.krateo.io", Version: "v1", Kind: "Probe",
-		SpecSchema: []byte(schema), ValuesDefaults: defaults})
+		SpecSchema: []byte(schema), ValuesDefaults: defaults, NoParentDefaults: noParentDefaults})
 	if err != nil {
 		return nil, warns, err
 	}
@@ -188,6 +195,14 @@ var pdFixtures = map[string]struct {
 		map[string]any{"l": map[string]any{"opts": map[string]any{"m": "v"}}}},
 	"allof": {`{"type":"object","properties":{"p":{"allOf":[{"type":"object","required":["x"],"properties":{"x":{"type":"string"}}},{"type":"object","properties":{"y":{"type":"string","default":"d"}}}]}}}`,
 		map[string]any{"p": map[string]any{"x": "v"}}},
+	// (c) a values-satisfied grandchild under an optional parent: q.g.k is supplied, g has a defaulted
+	// sibling, q has none of its own.
+	"grandchild": {`{"type":"object","properties":{"q":{"type":"object","properties":{"g":{"type":"object","required":["k"],"properties":{"k":{"type":"string"},"d":{"type":"string","default":"d"}}}}}}}`,
+		map[string]any{"q": map[string]any{"g": map[string]any{"k": "v"}}}},
+	// a dropped key beside an items node whose element has its own optional parent: nothing under the
+	// items node may change (the transpiler spells it [], the stamp [*]).
+	"beside-items": {`{"type":"object","properties":{"p":{"type":"object","required":["x"],"properties":{"x":{"type":"string"},"y":{"type":"string","default":"d"}}},"l":{"type":"array","items":{"type":"object","properties":{"opts":{"type":"object","required":["m"],"properties":{"m":{"type":"string"},"n":{"type":"string","default":"d"}}},"cfg":{"type":"object","properties":{"c":{"type":"string","default":"d"}}}}}}}}`,
+		map[string]any{"p": map[string]any{"x": "v"}, "l": []any{map[string]any{"opts": map[string]any{"m": "v"}}}}},
 	"two-keys-one-supplied": {`{"type":"object","properties":{"p":{"type":"object","required":["x","w"],"properties":{"x":{"type":"string"},"w":{"type":"string"},"y":{"type":"string","default":"d"}}}}}`,
 		map[string]any{"p": map[string]any{"x": "v"}}},
 }
@@ -309,6 +324,20 @@ func TestValuesDefaults_NeverAddsADefault_Invariant(t *testing.T) {
 			t.Errorf("%s: ParentDefaulted paths differ\n  nil values: %v\n  with values: %v", f.name, ns, vs)
 		}
 
+		// The fix must not undo #328: the same run with the stamp switched off is the reference for
+		// the required relaxation and the SatisfiedByValues warnings, which must be identical.
+		refSpec, refWs, err := pdSpecOpts(t, f.schema, f.values, true)
+		if err != nil {
+			t.Errorf("%s: generation refused with NoParentDefaults: %v", f.name, err)
+		} else {
+			if a, b := pdRequiredSet(refSpec), pdRequiredSet(valSpec); fmt.Sprint(a) != fmt.Sprint(b) {
+				t.Errorf("%s: the required relaxation changed\n  without stamping: %v\n  with: %v", f.name, a, b)
+			}
+			if a, b := pdWarnKey(refWs, KindSatisfiedByValues), pdWarnKey(valWs, KindSatisfiedByValues); fmt.Sprint(a) != fmt.Sprint(b) {
+				t.Errorf("%s: SatisfiedByValues warnings changed\n  without stamping: %v\n  with: %v", f.name, a, b)
+			}
+		}
+
 		// Is the invariant exercised? Count a SatisfiedByValues drop at an optional object node that
 		// has a defaulted descendant and nothing else required (the node the bug would stamp).
 		dropped := false
@@ -323,7 +352,7 @@ func TestValuesDefaults_NeverAddsADefault_Invariant(t *testing.T) {
 			n := pdNodeAt(valSpec, w.Path)
 			cut := strings.LastIndexAny(w.Path, ".[")
 			if n == nil || cut < 0 || w.Path == "spec" || n.Type != "object" || len(n.Required) != 0 || n.Default != nil ||
-				!hasDefaultedDescendant(n) {
+				!hasDefaultedDescendant(n, w.Path, nil) {
 				continue
 			}
 			if parent := pdNodeAt(valSpec, w.Path[:cut]); parent == nil || pdRequired(parent, w.Path[cut+1:]) {
@@ -347,5 +376,67 @@ func TestValuesDefaults_NeverAddsADefault_Invariant(t *testing.T) {
 	}
 	if vulnerable == 0 {
 		t.Fatal("the invariant is vacuous: no fixture drops a required beneath a parent with a defaulted descendant")
+	}
+}
+
+// pdRequiredSet is every "path: required keys" under spec, sorted.
+func pdRequiredSet(spec *apiextensionsv1.JSONSchemaProps) []string {
+	var out []string
+	var walk func(n *apiextensionsv1.JSONSchemaProps, path string)
+	walk = func(n *apiextensionsv1.JSONSchemaProps, path string) {
+		if n == nil {
+			return
+		}
+		if len(n.Required) > 0 {
+			out = append(out, path+": "+strings.Join(n.Required, ","))
+		}
+		for k, p := range n.Properties {
+			p := p
+			walk(&p, path+"."+k)
+		}
+		if n.Items != nil {
+			walk(n.Items.Schema, path+"[]")
+		}
+	}
+	walk(spec, "spec")
+	sort.Strings(out)
+	return out
+}
+
+func pdWarnKey(ws []Warning, kind WarningKind) []string {
+	var out []string
+	for _, w := range ws {
+		if w.Kind == kind {
+			out = append(out, w.Path+": "+w.Message)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Nothing under an items node changes when a key beside it is dropped: no value path reaches below
+// items, and the stamp's [*] spelling must not alias the transpiler's [] one.
+func TestValuesDefaults_ItemsSubtreeUnchanged(t *testing.T) {
+	f := pdFixtures["beside-items"]
+	nilSpec, _, err := pdSpec(t, f.schema, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valSpec, _, err := pdSpec(t, f.schema, f.values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(nilSpec.Properties["l"])
+	b, _ := json.Marshal(valSpec.Properties["l"])
+	if string(a) != string(b) {
+		t.Errorf("the items subtree changed with ValuesDefaults:\n nil:  %s\n vals: %s", a, b)
+	}
+	// Control: the subtree does carry a stamp, so the comparison above is about something.
+	if !strings.Contains(string(a), `"default":{}`) {
+		t.Errorf("control: expected a stamped parent under items, got %s", a)
+	}
+	// Control: the sibling's key was dropped, so ValuesDefaults was active.
+	if p := valSpec.Properties["p"]; pdRequired(&p, "x") {
+		t.Errorf("control: p.x should be dropped, required=%v", p.Required)
 	}
 }

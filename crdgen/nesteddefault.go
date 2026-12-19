@@ -90,7 +90,7 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path, rpath string, 
 		if prop.Type != "object" || prop.Default != nil {
 			continue
 		}
-		if !hasDefaultedDescendant(&prop) || !safeToMaterialize(&prop, rpath+"."+name, relaxed) {
+		if !hasDefaultedDescendant(&prop, rpath+"."+name, relaxed) || !safeToMaterialize(&prop, rpath+"."+name, relaxed) {
 			continue
 		}
 		prop.Default = &apiextensionsv1.JSON{Raw: []byte("{}")}
@@ -113,13 +113,11 @@ func materializeAt(schema *apiextensionsv1.JSONSchemaProps, path, rpath string, 
 // is evaluated, every child object has already had its own default decided, so `prop.Default != nil`
 // is an accurate answer to "will this exist".
 //
-// It reads the post-drop `required` and needs no authored set: it is only decisive for a node that
-// safeToMaterialize also accepts, which has no required key at all, so it never descends.
-func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps) bool {
-	required := map[string]bool{}
-	for _, r := range schema.Required {
-		required[r] = true
-	}
+// It reads the AUTHORED required set like the other two checks. Today that is inert (it is only
+// decisive for a node safeToMaterialize also accepts, which has no required key and so never
+// descends), but one rule everywhere keeps the invariant structural rather than a coincidence.
+func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps, rpath string, relaxed map[string][]string) bool {
+	required := authoredRequired(schema, rpath, relaxed)
 
 	for name := range schema.Properties {
 		prop := schema.Properties[name]
@@ -133,7 +131,7 @@ func hasDefaultedDescendant(schema *apiextensionsv1.JSONSchemaProps) bool {
 		if !required[name] {
 			continue
 		}
-		if hasDefaultedDescendant(&prop) {
+		if hasDefaultedDescendant(&prop, rpath+"."+name, relaxed) {
 			return true
 		}
 	}
