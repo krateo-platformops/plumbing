@@ -219,7 +219,7 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 	withoutAggregatedRules(current, target)
 	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource; an object
 	// that is not live is created as rendered. absent is the read above.
-	withoutStatusSubresource(r.getter, existsFrom(absent), current, target)
+	withoutStatusSubresource(r.getter, existsFrom(absent), current, target, r.logf)
 	// plumbing#332: as Reconcile, for server-owned metadata of a live object.
 	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 
