@@ -158,6 +158,32 @@ func TestEnvtest_LookupFailuresAreReportedOnEveryReadThatProducesAbsent(t *testi
 		}
 	})
 
+	// Upgrade of a failed, recorded release merges from the record; the read of the render's targets
+	// that adopts the live ones (fromBaseline) is the first GET of each.
+	t.Run("upgrade from a failed revision (baseline)", func(t *testing.T) {
+		outcomes := map[string]string{}
+		for _, c := range cases {
+			rel := "obsupg" + c.name
+			e.install(t, rel, map[string]any{})
+			if err := e.upgrade(rel, map[string]any{"k": "v2", "pre": "bad"}); err == nil {
+				t.Fatal("control: the pre-upgrade hook must fail")
+			}
+			l.reset()
+			gate.set(rel+"-a", c.code, 0, 1)
+			_, rerr := hc2.Upgrade(ctx, rel, e.url, &helmconfig.UpgradeConfig{MaxHistory: 3,
+				ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"k": "v2"}}})
+			gate.clear()
+			if got := l.reports(rel + "-a"); len(got) != c.wantReps {
+				t.Errorf("%s: reports = %q, want %d (err=%v)", c.name, got, c.wantReps, rerr)
+			}
+			outcomes[c.name] = strings.ReplaceAll("err:"+errString(rerr)+" a="+e.data(t, rel+"-a"), rel, "REL")
+		}
+		if outcomes["forbidden"] != outcomes["notfound"] {
+			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		}
+		t.Logf("upgrade outcome: %s", outcomes["forbidden"])
+	})
+
 	t.Run("failed-install retry", func(t *testing.T) {
 		url := serveFiles(t, leftoverChart())
 		outcomes := map[string]string{}
