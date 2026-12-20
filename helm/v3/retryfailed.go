@@ -220,6 +220,8 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource; an object
 	// that is not live is created as rendered. absent is the read above.
 	withoutStatusSubresource(r.getter, existsFrom(absent), current, target)
+	// plumbing#332: as Reconcile, for server-owned metadata of a live object.
+	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 
 	// Before the first write: what is applied, plus what this attempt is about to create. A process
 	// killed in the merge leaves this, so nothing it created is unrecorded.

@@ -1,0 +1,24 @@
+annotations:
+  org.opencontainers.image.ref.name: 0.18.1
+  org.opencontainers.image.revision: 71104609e15b168733571d65637d173283014237
+  org.opencontainers.image.source: https://github.com/krateo-blueprints/ingress-blueprint
+  org.opencontainers.image.version: 0.18.1
+apiVersion: v2
+appVersion: v1.3.0
+description: Krateo blueprint shipping the upstream Kubernetes Gateway API standard
+  CRDs (GatewayClass, Gateway, HTTPRoute, ReferenceGrant, GRPCRoute). Shared edge
+  infrastructure that the agentgateway blueprint, the installer's exposure.type=Gateway
+  HTTPRoutes, and cert-manager-issuers' ACME gatewayRef all require. Bundle-version
+  v1.3.0, standard channel.
+home: https://krateo.io
+keywords:
+- krateo
+- platformops
+- gateway-api
+- crds
+name: gateway-api-crds
+sources:
+- https://github.com/krateo-blueprints/ingress-blueprint
+- https://github.com/kubernetes-sigs/gateway-api
+type: application
+version: 0.18.1

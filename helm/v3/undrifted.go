@@ -45,6 +45,15 @@ func patchIsEmpty(target *resource.Info, original, live runtime.Object) (bool, e
 	if err != nil {
 		return false, fmt.Errorf("serializing target configuration: %w", err)
 	}
+	// plumbing#332: the same one list as the merge's strip. original and target only, never live. The
+	// merge already holds them without these keys for a live object; stripping here too keeps the
+	// decision right for any caller that did not.
+	if oldData, err = withoutServerOwnedMetadataJSON(oldData); err != nil {
+		return false, fmt.Errorf("serializing current configuration: %w", err)
+	}
+	if newData, err = withoutServerOwnedMetadataJSON(newData); err != nil {
+		return false, fmt.Errorf("serializing target configuration: %w", err)
+	}
 	liveData, err := json.Marshal(live)
 	if err != nil {
 		return false, fmt.Errorf("serializing live configuration: %w", err)

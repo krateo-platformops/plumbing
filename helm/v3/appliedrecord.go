@@ -213,6 +213,8 @@ func (r *upgradeRecord) apply(original, target kube.ResourceList, force bool, up
 	// has read live state, so the helper reads it, only for a target it would strip; an object that is
 	// not live is created as rendered.
 	withoutStatusSubresource(r.getter, existsByGet, current, target)
+	// plumbing#332: as Reconcile, for server-owned metadata; reads live only for a target that carries any.
+	withoutServerOwnedMetadata(existsByGet, current, target)
 
 	fresh, err := r.renderedDocuments()
 	if err != nil {
