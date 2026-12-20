@@ -323,6 +323,9 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	// ignores on an update or a patch: the same status-less view for the drift check and for the patch.
 	// Not for an object the merge creates: step 4's `absent` says which those are.
 	withoutStatusSubresource(actionConfig.RESTClientGetter, existsFrom(absent), current, target)
+	// plumbing#332: and its server-owned metadata (creationTimestamp: null in every controller-gen CRD),
+	// which the apiserver ignores or reacts to on a write; the same view for the drift check and the patch.
+	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 
 	// 4.8. plumbing#155: children the stored manifest records at another apiVersion than the render
 	// emits. Taken here, after the repair (1.5) and the adoption (4.7), so it compares the lists the
@@ -772,7 +775,7 @@ func isEmptyPatch(patch []byte) bool {
 }
 
 // strippedJSON marshals obj to JSON with never-drift fields removed (see semanticallyChanged):
-// volatile server metadata (resourceVersion, generation, uid, creationTimestamp, managedFields),
+// volatile server metadata (serverOwnedMetadata, servermetadata.go),
 // helm-owned ownership metadata (the three-way merge preserves these regardless), and status.
 func strippedJSON(obj runtime.Object) ([]byte, error) {
 	raw, err := json.Marshal(obj)
@@ -785,9 +788,7 @@ func strippedJSON(obj runtime.Object) ([]byte, error) {
 	}
 	delete(m, "status")
 	if md, ok := m["metadata"].(map[string]interface{}); ok {
-		for _, k := range []string{"resourceVersion", "generation", "uid", "creationTimestamp", "managedFields", "selfLink"} {
-			delete(md, k)
-		}
+		deleteServerOwnedMetadata(md) // plumbing#332: the one list
 		if ann, ok := md["annotations"].(map[string]interface{}); ok {
 			delete(ann, "meta.helm.sh/release-name")
 			delete(ann, "meta.helm.sh/release-namespace")

@@ -1,0 +1,76 @@
+=== RUN   TestEnvtest_ServerOwnedMetadata_RealGatewayCRDs_SettledSendsNoWrite
+    servermetadata_envtest_test.go:101: pass 1: CRD PATCH/PUT = 0 changed=false patched=0
+    servermetadata_envtest_test.go:101: pass 2: CRD PATCH/PUT = 0 changed=false patched=0
+    servermetadata_envtest_test.go:101: pass 3: CRD PATCH/PUT = 0 changed=false patched=0
+    servermetadata_envtest_test.go:101: pass 4: CRD PATCH/PUT = 0 changed=false patched=0
+    servermetadata_envtest_test.go:101: pass 5: CRD PATCH/PUT = 0 changed=false patched=0
+--- PASS: TestEnvtest_ServerOwnedMetadata_RealGatewayCRDs_SettledSendsNoWrite (5.77s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_RealGatewayCRDs_ControlWithoutNullLines
+--- PASS: TestEnvtest_ServerOwnedMetadata_RealGatewayCRDs_ControlWithoutNullLines (5.17s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_RealGatewayCRDs_DriftIsStillRepaired
+--- PASS: TestEnvtest_ServerOwnedMetadata_RealGatewayCRDs_DriftIsStillRepaired (6.03s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_ReconcilePath
+--- PASS: TestEnvtest_ServerOwnedMetadata_ReconcilePath (4.30s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_HealPath
+--- PASS: TestEnvtest_ServerOwnedMetadata_HealPath (3.55s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_RetryFailedInstallPath
+--- PASS: TestEnvtest_ServerOwnedMetadata_RetryFailedInstallPath (4.35s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_UpgradeFromFailedPath
+[controller-runtime] log.SetLogger(...) was never called; logs will not be displayed.
+Detected at:
+	>  goroutine 1178 [running]:
+	>  runtime/debug.Stack()
+	>  	/Users/diegobraga/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.26.10.darwin-arm64/src/runtime/debug/stack.go:26 +0x64
+	>  sigs.k8s.io/controller-runtime/pkg/log.eventuallyFulfillRoot()
+	>  	/Users/diegobraga/go/pkg/mod/sigs.k8s.io/controller-runtime@v0.22.3/pkg/log/log.go:60 +0xe8
+	>  sigs.k8s.io/controller-runtime/pkg/log.(*delegatingLogSink).Enabled(0x56382dab8100, 0x1)
+	>  	/Users/diegobraga/go/pkg/mod/sigs.k8s.io/controller-runtime@v0.22.3/pkg/log/deleg.go:111 +0x30
+	>  github.com/go-logr/logr.Logger.Info({{0x1087fd5e8?, 0x56382dab8100?}, 0x5?}, {0x106913396, 0xf}, {0x0, 0x0, 0x0})
+	>  	/Users/diegobraga/go/pkg/mod/github.com/go-logr/logr@v1.4.4/logr.go:276 +0x5c
+	>  sigs.k8s.io/controller-runtime/pkg/envtest.(*Environment).Start(0x56382d7fa588)
+	>  	/Users/diegobraga/go/pkg/mod/sigs.k8s.io/controller-runtime@v0.22.3/pkg/envtest/server.go:323 +0x91c
+	>  github.com/krateo-platformops/plumbing/helm/v3.newWNEnv(0x56382e5e6008)
+	>  	/private/tmp/claude-501/s/703284399107/scratchpad/plumb332/helm/v3/writenothing_envtest_test.go:84 +0x50
+	>  github.com/krateo-platformops/plumbing/helm/v3.newStatusEnv(0x56382e5e6008)
+	>  	/private/tmp/claude-501/s/703284399107/scratchpad/plumb332/helm/v3/statussubresource_envtest_test.go:105 +0x34
+	>  github.com/krateo-platformops/plumbing/helm/v3.newMetaEnv(0x56382e5e6008)
+	>  	/private/tmp/claude-501/s/703284399107/scratchpad/plumb332/helm/v3/servermetadata_envtest_test.go:234 +0x34
+	>  github.com/krateo-platformops/plumbing/helm/v3.TestEnvtest_ServerOwnedMetadata_UpgradeFromFailedPath(0x56382e5e6008)
+	>  	/private/tmp/claude-501/s/703284399107/scratchpad/plumb332/helm/v3/servermetadata_envtest_test.go:342 +0x28
+	>  testing.tRunner(0x56382e5e6008, 0x1087c3fe0)
+	>  	/Users/diegobraga/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.26.10.darwin-arm64/src/testing/testing.go:2036 +0xc4
+	>  created by testing.(*T).Run in goroutine 1
+	>  	/Users/diegobraga/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.26.10.darwin-arm64/src/testing/testing.go:2101 +0x3a8
+--- PASS: TestEnvtest_ServerOwnedMetadata_UpgradeFromFailedPath (4.62s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_CreateIsSentAsRendered
+--- PASS: TestEnvtest_ServerOwnedMetadata_CreateIsSentAsRendered (3.85s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_StoredHasTheKeyRenderLacksIt
+--- PASS: TestEnvtest_ServerOwnedMetadata_StoredHasTheKeyRenderLacksIt (3.67s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_RenderedResourceVersionDoesNotConflict
+--- PASS: TestEnvtest_ServerOwnedMetadata_RenderedResourceVersionDoesNotConflict (4.33s)
+=== RUN   TestEnvtest_ServerOwnedMetadata_RenderedManagedFieldsDoNotReachThePatch
+--- PASS: TestEnvtest_ServerOwnedMetadata_RenderedManagedFieldsDoNotReachThePatch (3.79s)
+=== RUN   TestServerOwnedMetadata_TheList
+--- PASS: TestServerOwnedMetadata_TheList (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_EachKeyIsRemovedOtherMetadataKept
+--- PASS: TestWithoutServerOwnedMetadata_EachKeyIsRemovedOtherMetadataKept (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_CopiesNotTheSharedObject
+--- PASS: TestWithoutServerOwnedMetadata_CopiesNotTheSharedObject (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_SameInfoInBothLists
+--- PASS: TestWithoutServerOwnedMetadata_SameInfoInBothLists (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_OnlyLiveObjects
+--- PASS: TestWithoutServerOwnedMetadata_OnlyLiveObjects (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_ReadsLiveOnlyForObjectsThatCarryTheKeys
+--- PASS: TestWithoutServerOwnedMetadata_ReadsLiveOnlyForObjectsThatCarryTheKeys (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_StoredHasTheKeyRenderLacksIt
+--- PASS: TestWithoutServerOwnedMetadata_StoredHasTheKeyRenderLacksIt (0.00s)
+=== RUN   TestWithoutServerOwnedMetadata_AnotherIdentityIsLeftAlone
+--- PASS: TestWithoutServerOwnedMetadata_AnotherIdentityIsLeftAlone (0.00s)
+=== RUN   TestServerOwnedMetadata_ThreeReadersShareTheList
+--- PASS: TestServerOwnedMetadata_ThreeReadersShareTheList (0.00s)
+=== RUN   TestPatchIsEmpty_RealDriftIsStillAPatch
+--- PASS: TestPatchIsEmpty_RealDriftIsStillAPatch (0.00s)
+=== RUN   TestWithoutServerOwnedMetadataJSON_KeepsTheRest
+--- PASS: TestWithoutServerOwnedMetadataJSON_KeepsTheRest (0.00s)
+PASS
+ok  	github.com/krateo-platformops/plumbing/helm/v3	49.925s
