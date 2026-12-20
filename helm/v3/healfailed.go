@@ -59,7 +59,7 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 		return heal, nil, true
 	}
 
-	liveObj, absent := readLive(target)
+	liveObj, absent := readLiveReporting(target, c.debugLog, true)
 	// As Reconcile's 4.5 and 4.6: the trace-context stamps a child carries are not drift, and a
 	// Secret's stringData is stored as data. Without these, every pass of a release that keeps
 	// failing would patch them again.

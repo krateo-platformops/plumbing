@@ -205,7 +205,7 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 
 	// As Reconcile's 4.7: a live target the baseline does not name is adopted as if the render had been
 	// applied, so helm patches it instead of failing on a missing original.
-	_, absent := readLive(target)
+	_, absent := readLiveReporting(target, r.logf, true)
 	for _, info := range target {
 		if absent[infoKey(info)] || current.Get(info) != nil {
 			continue

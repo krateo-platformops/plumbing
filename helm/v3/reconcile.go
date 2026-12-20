@@ -213,6 +213,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 			// Treat any get failure (typically NotFound) as absent; the merge will
 			// create it and surface a real error if the create fails.
 			absent[key] = true
+			reportReadFailure(c.debugLog, key, gerr)
 			continue
 		}
 		liveObj[key] = live

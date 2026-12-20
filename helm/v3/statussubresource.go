@@ -193,6 +193,15 @@ func reportLookup(logf action.DebugLog, format string, v ...interface{}) {
 	slog.Debug(fmt.Sprintf(format, v...))
 }
 
+// reportReadFailure reports a failed read of a target that is not a NotFound (a normal "not live"):
+// the target reads as absent, so its strips are skipped and it stays as rendered.
+func reportReadFailure(logf action.DebugLog, key string, err error) {
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	reportLookup(logf, "merge: reading %s failed (%v); not known to be live, server-owned fields are kept as rendered", key, err)
+}
+
 // existsFrom answers from the absent set readLive (or a step-4 read) produced: a target is live
 // unless that read failed for it, whatever the failure. A failed read is not proof the object is
 // missing, but it is never proof it is there, so the object stays as rendered.
@@ -216,8 +225,8 @@ func existsByGet(logf action.DebugLog) func(*resource.Info) bool {
 			return live
 		}
 		_, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
-		if err != nil && !apierrors.IsNotFound(err) {
-			reportLookup(logf, "merge: reading %s failed (%v); not known to be live, server-owned fields are kept as rendered", key, err)
+		if err != nil {
+			reportReadFailure(logf, key, err)
 		}
 		seen[key] = err == nil
 		return err == nil

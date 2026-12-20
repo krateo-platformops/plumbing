@@ -106,6 +106,12 @@ func (l *logs) logf(format string, v ...interface{}) {
 	l.msgs = append(l.msgs, fmt.Sprintf(format, v...))
 }
 
+func (l *logs) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.msgs = nil
+}
+
 func (l *logs) all() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
