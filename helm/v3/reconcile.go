@@ -213,6 +213,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 			// Treat any get failure (typically NotFound) as absent; the merge will
 			// create it and surface a real error if the create fails.
 			absent[key] = true
+			reportReadFailure(c.debugLog, key, gerr)
 			continue
 		}
 		liveObj[key] = live
@@ -322,7 +323,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	// plumbing#322: and a manifest's `status` for a kind with a status subresource, which the apiserver
 	// ignores on an update or a patch: the same status-less view for the drift check and for the patch.
 	// Not for an object the merge creates: step 4's `absent` says which those are.
-	withoutStatusSubresource(actionConfig.RESTClientGetter, existsFrom(absent), current, target)
+	withoutStatusSubresource(actionConfig.RESTClientGetter, existsFrom(absent), current, target, c.debugLog)
 	// plumbing#332: and its server-owned metadata (creationTimestamp: null in every controller-gen CRD),
 	// which the apiserver ignores or reacts to on a write; the same view for the drift check and the patch.
 	withoutServerOwnedMetadata(existsFrom(absent), current, target)

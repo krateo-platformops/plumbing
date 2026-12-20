@@ -59,7 +59,7 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 		return heal, nil, true
 	}
 
-	liveObj, absent := readLive(target)
+	liveObj, absent := readLiveReporting(target, c.debugLog, true)
 	// As Reconcile's 4.5 and 4.6: the trace-context stamps a child carries are not drift, and a
 	// Secret's stringData is stored as data. Without these, every pass of a release that keeps
 	// failing would patch them again.
@@ -85,7 +85,7 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 	withoutAggregatedRules(current, target)
 	// plumbing#322: as Reconcile's 4.75, for a manifest's `status` of a kind with a status subresource;
 	// an object that is not live is created as rendered. absent is the read above.
-	withoutStatusSubresource(ac.RESTClientGetter, existsFrom(absent), current, target)
+	withoutStatusSubresource(ac.RESTClientGetter, existsFrom(absent), current, target, c.debugLog)
 	// plumbing#332: as Reconcile, for server-owned metadata of a live object.
 	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 	owned := ownedFieldMasks(current, target)

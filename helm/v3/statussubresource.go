@@ -1,10 +1,13 @@
 package helm
 
 import (
+	"fmt"
+	"log/slog"
 	"strings"
 
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/kube"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/resource"
@@ -57,9 +60,12 @@ const statusField = "status"
 // once per GroupVersion per call, and not at all when no entry carries a `status`; with a CachedClients
 // the answer comes from the shared memory cache, so a settled pass adds no request.
 //
+// logf (the client's debug log; nil falls back to slog.Debug, as the other helm/v3 paths do) receives
+// a discovery failure, once per GroupVersion. It changes no decision: a failure still reads as "no".
+//
 // The Info stays: the merge refreshes target Infos in place and the verdicts read them back. current
 // and target may name the same Infos (the heal merges a record against itself).
-func withoutStatusSubresource(getter action.RESTClientGetter, exists func(*resource.Info) bool, current, target kube.ResourceList) {
+func withoutStatusSubresource(getter action.RESTClientGetter, exists func(*resource.Info) bool, current, target kube.ResourceList, logf action.DebugLog) {
 	if getter == nil || exists == nil {
 		return
 	}
@@ -78,7 +84,7 @@ func withoutStatusSubresource(getter action.RESTClientGetter, exists func(*resou
 		return
 	}
 
-	lookup := newSubresourceLookup(getter)
+	lookup := newSubresourceLookup(getter, logf)
 	strip := map[string]bool{}
 	for _, info := range target {
 		u, ok := info.Object.(*unstructured.Unstructured)
@@ -120,13 +126,14 @@ func objectID(u *unstructured.Unstructured) string {
 // discovery, asking once per GroupVersion. Every failure reads as "no": today's behaviour.
 type subresourceLookup struct {
 	getter action.RESTClientGetter
+	logf   action.DebugLog
 	// lists holds a GroupVersion's resource names by Kind: plural names, and which of them have a
 	// "/status" entry. nil means discovery did not answer for it.
 	lists map[schema.GroupVersion]map[string]bool
 }
 
-func newSubresourceLookup(getter action.RESTClientGetter) *subresourceLookup {
-	return &subresourceLookup{getter: getter, lists: map[schema.GroupVersion]map[string]bool{}}
+func newSubresourceLookup(getter action.RESTClientGetter, logf action.DebugLog) *subresourceLookup {
+	return &subresourceLookup{getter: getter, logf: logf, lists: map[schema.GroupVersion]map[string]bool{}}
 }
 
 // hasStatus reports whether discovery lists <plural>/status for gvk's Kind at gvk's version.
@@ -141,14 +148,16 @@ func (l *subresourceLookup) hasStatus(gvk schema.GroupVersionKind) bool {
 }
 
 // fetch maps each Kind of gv to whether its resource has a "/status" subresource. A discovery
-// failure yields nil, which every Kind reads as false.
+// failure yields nil, which every Kind reads as false, and is reported (once: hasStatus caches the nil).
 func (l *subresourceLookup) fetch(gv schema.GroupVersion) map[string]bool {
 	dc, err := l.getter.ToDiscoveryClient()
 	if err != nil || dc == nil {
+		l.report(gv, err)
 		return nil
 	}
 	list, err := dc.ServerResourcesForGroupVersion(gv.String())
 	if err != nil || list == nil {
+		l.report(gv, err)
 		return nil
 	}
 	hasSub := map[string]bool{}
@@ -166,6 +175,33 @@ func (l *subresourceLookup) fetch(gv schema.GroupVersion) map[string]bool {
 	return out
 }
 
+// report says that discovery gave no answer for gv, so no kind of it is known to have a status
+// subresource and its manifests keep their `status`.
+func (l *subresourceLookup) report(gv schema.GroupVersion, err error) {
+	if err == nil {
+		err = fmt.Errorf("no resource list")
+	}
+	reportLookup(l.logf, "merge: discovery for %s failed (%v); status subresources unknown, a rendered `status` is kept as is", gv, err)
+}
+
+// reportLookup sends a lookup failure to logf, or to slog.Debug when there is none.
+func reportLookup(logf action.DebugLog, format string, v ...interface{}) {
+	if logf != nil {
+		logf(format, v...)
+		return
+	}
+	slog.Debug(fmt.Sprintf(format, v...))
+}
+
+// reportReadFailure reports a failed read of a target that is not a NotFound (a normal "not live"):
+// the target reads as absent, so its strips are skipped and it stays as rendered.
+func reportReadFailure(logf action.DebugLog, key string, err error) {
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	reportLookup(logf, "merge: reading %s failed (%v); not known to be live, server-owned fields are kept as rendered", key, err)
+}
+
 // existsFrom answers from the absent set readLive (or a step-4 read) produced: a target is live
 // unless that read failed for it, whatever the failure. A failed read is not proof the object is
 // missing, but it is never proof it is there, so the object stays as rendered.
@@ -173,12 +209,26 @@ func existsFrom(absent map[string]bool) func(*resource.Info) bool {
 	return func(info *resource.Info) bool { return !absent[infoKey(info)] }
 }
 
-// existsByGet reads the target. Anything but a successful read, NotFound included, reads as "not
-// known to be live", and the object stays as rendered: today's behaviour.
-func existsByGet(info *resource.Info) bool {
-	if info == nil || info.Mapping == nil || info.Client == nil {
-		return false
+// existsByGet reads the target, once per target for the life of the returned func (a target read
+// for the status strip serves the server-owned-metadata strip too). Anything but a successful read,
+// NotFound included, reads as "not known to be live", and the object stays as rendered: today's
+// behaviour. NotFound is a normal answer and silent; any other failure (Forbidden, a timeout) is
+// reported to logf, because it silently keeps the object as rendered.
+func existsByGet(logf action.DebugLog) func(*resource.Info) bool {
+	seen := map[string]bool{}
+	return func(info *resource.Info) bool {
+		if info == nil || info.Mapping == nil || info.Client == nil {
+			return false
+		}
+		key := info.Mapping.Resource.GroupResource().String() + "/" + info.Namespace + "/" + info.Name
+		if live, ok := seen[key]; ok {
+			return live
+		}
+		_, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
+		if err != nil {
+			reportReadFailure(logf, key, err)
+		}
+		seen[key] = err == nil
+		return err == nil
 	}
-	_, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
-	return err == nil
 }

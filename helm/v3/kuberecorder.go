@@ -144,6 +144,13 @@ func allHooks(l kube.ResourceList) bool {
 // Reconcile's step 4 does. A failed GET (typically NotFound) marks the child absent: helm's update
 // will create it, and the create's own outcome is in the result.
 func readLive(target kube.ResourceList) (map[string]runtime.Object, map[string]bool) {
+	return readLiveReporting(target, nil, false)
+}
+
+// readLiveReporting is readLive for the reads whose `absent` decides a merge strip: a failure other
+// than NotFound is reported to logf (slog.Debug when nil), once per target, because it makes the
+// object read as "not live" and keeps it as rendered. The decision is readLive's: absent either way.
+func readLiveReporting(target kube.ResourceList, logf action.DebugLog, report bool) (map[string]runtime.Object, map[string]bool) {
 	live := make(map[string]runtime.Object, len(target))
 	absent := make(map[string]bool, len(target))
 	for _, info := range target {
@@ -153,6 +160,9 @@ func readLive(target kube.ResourceList) (map[string]runtime.Object, map[string]b
 		obj, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
 		if err != nil {
 			absent[infoKey(info)] = true
+			if report {
+				reportReadFailure(logf, infoKey(info), err)
+			}
 			continue
 		}
 		live[infoKey(info)] = obj

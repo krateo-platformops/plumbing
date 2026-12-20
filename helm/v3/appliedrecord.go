@@ -212,9 +212,10 @@ func (r *upgradeRecord) apply(original, target kube.ResourceList, force bool, up
 	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource. Nothing here
 	// has read live state, so the helper reads it, only for a target it would strip; an object that is
 	// not live is created as rendered.
-	withoutStatusSubresource(r.getter, existsByGet, current, target)
+	live := existsByGet(r.logf)
+	withoutStatusSubresource(r.getter, live, current, target, r.logf)
 	// plumbing#332: as Reconcile, for server-owned metadata; reads live only for a target that carries any.
-	withoutServerOwnedMetadata(existsByGet, current, target)
+	withoutServerOwnedMetadata(live, current, target)
 
 	fresh, err := r.renderedDocuments()
 	if err != nil {
@@ -276,7 +277,7 @@ func (r *upgradeRecord) fromBaseline(target kube.ResourceList) (kube.ResourceLis
 		}
 		current = append(current, info)
 	}
-	_, absent := readLive(target)
+	_, absent := readLiveReporting(target, r.logf, true)
 	for _, info := range target {
 		if absent[infoKey(info)] || current.Get(info) != nil {
 			continue

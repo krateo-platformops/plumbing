@@ -205,7 +205,7 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 
 	// As Reconcile's 4.7: a live target the baseline does not name is adopted as if the render had been
 	// applied, so helm patches it instead of failing on a missing original.
-	_, absent := readLive(target)
+	_, absent := readLiveReporting(target, r.logf, true)
 	for _, info := range target {
 		if absent[infoKey(info)] || current.Get(info) != nil {
 			continue
@@ -219,7 +219,7 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 	withoutAggregatedRules(current, target)
 	// plumbing#322: as above, for a manifest's `status` of a kind with a status subresource; an object
 	// that is not live is created as rendered. absent is the read above.
-	withoutStatusSubresource(r.getter, existsFrom(absent), current, target)
+	withoutStatusSubresource(r.getter, existsFrom(absent), current, target, r.logf)
 	// plumbing#332: as Reconcile, for server-owned metadata of a live object.
 	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 
