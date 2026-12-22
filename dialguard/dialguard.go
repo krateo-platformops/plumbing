@@ -237,6 +237,14 @@ func Dialer() *net.Dialer {
 // Transport returns an *http.Transport whose DialContext is guarded, with the pooling settings the
 // existing sites shared. Callers that need to vary a field mutate the result.
 //
+// HTTP2 makes it notice a connection that died without a reset or a FIN (a NAT or firewall that forgot
+// the flow, a network that went away). An HTTP/2 connection is shared by every request to its host, and a
+// request that times out only ends its own stream, so without a ping the next request goes onto the same
+// dead connection. It leaves the pool when it has been unused for IdleConnTimeout, which a caller that
+// retries sooner prevents, or when the kernel gives up on the unacknowledged data (about 15 minutes with
+// Linux defaults). KeepAlive on the dialer does not help: TCP sends no probes while data is unacknowledged.
+// The values are the ones client-go uses for the same reason.
+//
 // On js/wasm (a program running in a browser) it has no DialContext, so its requests go through
 // the browser's fetch and the policy does not apply: transport_dial_js.go says why. There fetch
 // also follows redirects itself, so a client built on it must send through RoundTripper.
@@ -249,6 +257,10 @@ func Transport() *http.Transport {
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
+		HTTP2: &http.HTTP2Config{
+			SendPingTimeout: 30 * time.Second, // ping when nothing was received for this long
+			PingTimeout:     15 * time.Second, // close the connection when the ping is not answered
+		},
 	}
 }
 
