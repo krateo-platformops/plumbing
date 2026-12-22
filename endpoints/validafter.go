@@ -24,12 +24,15 @@ const ValidAfterAnnotation = "authn.krateo.io/valid-after"
 // ValidAfter is what a Secret says about a token: the outcome of
 // CheckValidAfter. A caller answers and logs each value differently, and serves
 // the token only on ValidAfterCurrent (or ValidAfterNoSecret, when it decides to).
+//
+// The zero value is none of the outcomes ("unknown"), so a variable nobody set
+// never reads as ValidAfterCurrent.
 type ValidAfter int
 
 const (
 	// ValidAfterCurrent: the token counts: the Secret carries no valid-after,
 	// or the token's iat is not before it.
-	ValidAfterCurrent ValidAfter = iota
+	ValidAfterCurrent ValidAfter = iota + 1
 	// ValidAfterEnded: the Secret carries a valid-after and the token's iat is
 	// before it, or the token has no iat. The sign-in was ended; the person
 	// signs in again.

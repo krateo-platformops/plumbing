@@ -137,3 +137,11 @@ func TestValidAfterString(t *testing.T) {
 		}
 	}
 }
+
+// A variable nobody set is no outcome, and never "current".
+func TestValidAfterZeroValueIsNotCurrent(t *testing.T) {
+	var unset ValidAfter
+	if unset == ValidAfterCurrent || unset.String() != "unknown" {
+		t.Fatalf("the zero value reads as %q", unset)
+	}
+}
