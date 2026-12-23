@@ -291,6 +291,10 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	// as the missing `current` entry, and helm three-way-merges (patches) it instead of erroring.
 	// Guarded on live-present AND genuinely-absent-from-current, so it can only convert an
 	// otherwise-certain "no <kind> found" into a normal patch — never alters a converging case.
+	//
+	// Since helm v3.22 Update no longer fails there: it takes the LIVE object as the original. The
+	// adoption stays, because a live original is the case the comment below rules out (a live-only
+	// field, helm's ownership metadata among them, would be deleted by the merge).
 	adopted := map[string]bool{}
 	for _, tinfo := range target {
 		if absent[infoKey(tinfo)] {
