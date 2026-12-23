@@ -108,6 +108,8 @@ func TestSubchartLimits(t *testing.T) {
 		{"an archive in an archive, too large only together", withCharts(map[string][]byte{"o.tgz": outer}), sized, "unpack to more than 1000 bytes"},
 		{"too many entries, only one a file", withCharts(map[string][]byte{"a.tgz": sub("a", dirs(10)...)}), sized, "more than 10 entries"},
 		{"too many entries only together", withCharts(map[string][]byte{"a.tgz": sub("a", dirs(5)...), "b.tgz": sub("b", dirs(5)...)}), sized, "more than 10 entries"},
+		{"the longest name", withCharts(map[string][]byte{"a.tgz": sub("a", file("a/"+strings.Repeat("n", 4094), 1))}), sized, ""},
+		{"a name too long", withCharts(map[string][]byte{"a.tgz": sub("a", file("a/"+strings.Repeat("n", 4095), 1))}), sized, "a name of 4097 bytes"},
 		{"archives nested as deep as allowed", withCharts(map[string][]byte{"c.tgz": nestedArchives(t, 3)}), deep, ""},
 		{"archives nested too deep", withCharts(map[string][]byte{"c.tgz": nestedArchives(t, 4)}), deep, "more than 3 levels deep"},
 		{"directories nested as deep as allowed", nestedDirectories(3), deep, ""},

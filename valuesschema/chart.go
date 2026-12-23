@@ -64,6 +64,10 @@ type limits struct {
 // loads is within them. Repeated here because this package imports neither helm.
 var helmLimits = limits{totalBytes: 300 << 20, fileBytes: 5 << 20, entries: 50_000, depth: 30}
 
+// maxNameBytes bounds one entry's name, which is kept in memory and counts towards none of the
+// limits. It is the longest path Linux takes, so no file that was ever on a disk has a longer one.
+const maxNameBytes = 4096
+
 // budget is what is left of the limits while one chart is read. One budget goes through the whole
 // tree: limits that started again in each subchart would not bound them together.
 type budget struct {
@@ -81,6 +85,9 @@ func (b *budget) entry(h *tar.Header) error {
 	b.leftEntries--
 	if b.leftEntries < 0 {
 		return fmt.Errorf("the chart's archives have more than %d entries", b.entries)
+	}
+	if len(h.Name) > maxNameBytes {
+		return fmt.Errorf("an entry of the chart's archives has a name of %d bytes, more than %d", len(h.Name), maxNameBytes)
 	}
 	if h.Size > b.fileBytes {
 		return fmt.Errorf("%s is larger than %d bytes", h.Name, b.fileBytes)
