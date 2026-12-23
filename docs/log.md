@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-23 — Helm 3.22.2 and Helm 4.3.3 (dependencies)**:
+  `helm.sh/helm/v3` goes from v3.20.2 to v3.22.2 and, in the nested module `helm4`, `helm.sh/helm/v4` from v4.3.2 to v4.3.3, the current releases of both lines. Helm 3.22 brings the Kubernetes libraries from v0.35 to v0.37.1 in the root module, so a consumer moves with them. No change to this library's API. Comments that say "measured against helm v3.20.2" keep that version: they name what was measured, and the tests that pin those behaviours (`TestObjectVerdicts`, `TestReconcilePartialApplyVerdicts`, the values-schema and rendering tests) run against the new one.
+
 - **2026-12-23 — jwtutil: an optional `authentication_methods` claim (additive)**:
   `CreateTokenOptions.AuthenticationMethods` (`[]string`) is signed as `authentication_methods`: how the person signed in, as the issuer verified it. `KrateoClaims.AuthenticationMethods` carries it back through `ValidateClaimsWithKeySource`. The names are the issuer's own, so the claim isn't called `amr`, whose values RFC 8176 defines. A reader can tell three cases apart: methods stated, no claim (the token doesn't say, never "no second factor"), and `Unreadable()` for anything but a list of one or more non-empty strings. None of them makes a token invalid: with a plain `[]string` a value of the wrong type would fail the decoding of the whole token, and everybody would get a 401. Empty leaves the claim out, and the token is what it was. Tests in `jwtutil/methods_test.go`. Minor release.
 
