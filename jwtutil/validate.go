@@ -195,6 +195,8 @@ func ValidateWithKeySource(keys KeySource, bearer string, opts ...ValidateOption
 // "exp": a token without it is ErrTokenInvalid, so ExpiresAt is never nil here.
 // AuthTime is nil on a token without "auth_time"; one whose auth_time is more than
 // the 5s leeway after its iat (or that has no iat) is ErrTokenInvalid.
+// AuthenticationMethods never refuses a token: see its type for a claim that is
+// missing or can't be read.
 func ValidateClaimsWithKeySource(keys KeySource, bearer string, opts ...ValidateOption) (KrateoClaims, error) {
 	if keys == nil {
 		return KrateoClaims{}, fmt.Errorf("key source cannot be nil")

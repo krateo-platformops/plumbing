@@ -3,6 +3,7 @@ package jwtutil
 import (
 	"crypto/rsa"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -79,6 +80,9 @@ type KrateoClaims struct {
 	// verified by the issuer, never the token's own issue time. Nil, and
 	// omitted from the token, on one that doesn't carry it.
 	AuthTime *jwt.NumericDate `json:"auth_time,omitempty"`
+	// AuthenticationMethods is how the person signed in, as verified by the
+	// issuer. Zero, and omitted from the token, on one that doesn't say.
+	AuthenticationMethods AuthenticationMethods `json:"authentication_methods,omitzero"`
 }
 
 type CreateTokenOptions struct {
@@ -110,6 +114,13 @@ type CreateTokenOptions struct {
 	// a verified source, such as a validated ID token's auth_time, never from
 	// "iat".
 	AuthTime time.Time
+	// AuthenticationMethods is how the person signed in, signed in as the
+	// "authentication_methods" claim. Empty leaves the claim out: the token's
+	// claims are then exactly what they were before the option existed. An empty
+	// name is refused. Set it only from a verified source, such as a validated ID
+	// token, and only for the person's own sign-in: a token for somebody who acts
+	// for them states none.
+	AuthenticationMethods []string
 }
 
 // CreateToken generates a signed JWT token using the provided
@@ -177,6 +188,13 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 			}
 		}
 		claims.Audience = jwt.ClaimStrings(opts.Audience)
+	}
+
+	if len(opts.AuthenticationMethods) > 0 {
+		if slices.Contains(opts.AuthenticationMethods, "") {
+			return "", fmt.Errorf("an authentication method cannot be empty")
+		}
+		claims.AuthenticationMethods = AuthenticationMethods{methods: slices.Clone(opts.AuthenticationMethods)}
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
