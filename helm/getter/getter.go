@@ -235,24 +235,42 @@ func fetch(ctx context.Context, opts GetOptions) (io.Reader, error) {
 		return nil, &HTTPStatusError{URL: redactURL(opts.URI), StatusCode: resp.StatusCode, Status: resp.Status}
 	}
 
-	size := int64(512)
-	if resp.ContentLength > 0 {
-		size = resp.ContentLength
-	}
-
-	data := make([]byte, 0, size)
-	buf := bytes.NewBuffer(data)
-
-	// Limit the reading to avoid memory exhaustion attacks
-	limitedReader := io.LimitReader(resp.Body, MaxResponseSize)
-
-	_, err = buf.ReadFrom(limitedReader)
+	body, err := readLimited(resp.Body, resp.ContentLength, MaxResponseSize)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read body: %w", err)
+		return nil, fmt.Errorf("failed to read body of %s: %w", redactURL(opts.URI), err)
 	}
 
 	// Convert to *bytes.Reader to allow Seeking (ReadAt, Seek)
-	return bytes.NewReader(buf.Bytes()), nil
+	return bytes.NewReader(body), nil
+}
+
+// ErrResponseTooLarge is returned for a response larger than MaxResponseSize.
+var ErrResponseTooLarge = errors.New("response too large")
+
+// maxInitialBuffer is the most readLimited allocates before a byte has arrived.
+const maxInitialBuffer = 1 << 20
+
+// readLimited reads r whole, or fails with ErrResponseTooLarge when it holds more than limit bytes:
+// a body cut off at the limit would only fail later, as a damaged archive. stated is the length the
+// server states (Content-Length, -1 when it states none): enough to refuse a body, never a reason
+// to allocate for it, since nothing of it need ever arrive.
+func readLimited(r io.Reader, stated, limit int64) ([]byte, error) {
+	if stated > limit {
+		return nil, fmt.Errorf("%w: %d bytes, the limit is %d", ErrResponseTooLarge, stated, limit)
+	}
+	var buf bytes.Buffer
+	if stated > 0 {
+		// bytes.MinRead more, so that a body as long as stated is read without growing again.
+		buf.Grow(int(min(stated+bytes.MinRead, maxInitialBuffer)))
+	}
+	n, err := buf.ReadFrom(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if n > limit {
+		return nil, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+	}
+	return buf.Bytes(), nil
 }
 
 func newHTTPClient(opts GetOptions) *http.Client {

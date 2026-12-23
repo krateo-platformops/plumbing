@@ -45,25 +45,15 @@ func TestGet_DispatcherAndFetch(t *testing.T) {
 		}
 	})
 
-	t.Run("MaxResponseSize Limit", func(t *testing.T) {
-		// Create a server that sends more than MaxResponseSize
+	t.Run("a stated length above MaxResponseSize is refused", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Length", fmt.Sprintf("%d", MaxResponseSize+100))
-			w.WriteHeader(http.StatusOK)
-			// Write a bit more than the limit
-			w.Write(make([]byte, MaxResponseSize+100))
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", MaxResponseSize+1))
+			w.WriteHeader(http.StatusOK) // and not one byte of it
 		}))
 		defer server.Close()
 
-		uri := server.URL + "/huge.tgz"
-		r, _, err := Get(context.Background(), uri)
-		if err != nil {
-			t.Fatalf("Get should not fail, but read should be limited: %v", err)
-		}
-
-		body, _ := io.ReadAll(r)
-		if len(body) != MaxResponseSize {
-			t.Errorf("Expected body to be capped at %d, got %d", MaxResponseSize, len(body))
+		if _, _, err := Get(context.Background(), server.URL+"/huge.tgz"); !errors.Is(err, ErrResponseTooLarge) {
+			t.Fatalf("error = %v, want ErrResponseTooLarge", err)
 		}
 	})
 
