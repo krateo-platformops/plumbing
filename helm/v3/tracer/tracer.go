@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 )
 
 type Resource struct {
@@ -20,8 +22,11 @@ type Resource struct {
 // Tracer implements http.RoundTripper.  It prints each request and
 // response/error to t.OutFile.  WARNING: this may output sensitive information
 // including bearer tokens.
+//
+// Requests run at the same time: Helm sends the objects of one kind together.
 type Tracer struct {
 	http.RoundTripper
+	mu        sync.Mutex // resources and writer
 	resources []Resource
 	verbose   bool
 	context   context.Context
@@ -54,7 +59,15 @@ func (t *Tracer) WithLogger(l *slog.Logger) *Tracer {
 }
 
 func (t *Tracer) GetResources() []Resource {
-	return t.resources
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.resources)
+}
+
+func (t *Tracer) add(r Resource) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.resources = append(t.resources, r)
 }
 
 // RoundTrip implements the http.RoundTripper interface.
@@ -82,7 +95,7 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 
 		if len(split) > 2 {
 			if len(split) == 8 && (split[1] == "apis" || split[1] == "api") && split[4] == "namespaces" {
-				t.resources = append(t.resources, Resource{
+				t.add(Resource{
 					Group:     split[2],
 					Version:   split[3],
 					Resource:  split[6],
@@ -90,7 +103,7 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 					Name:      split[7],
 				})
 			} else if len(split) == 7 && (split[1] == "apis" || split[1] == "api") && split[3] == "namespaces" {
-				t.resources = append(t.resources, Resource{
+				t.add(Resource{
 					Group:     "",
 					Version:   split[2],
 					Resource:  split[5],
@@ -98,7 +111,7 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 					Name:      split[6],
 				})
 			} else if len(split) == 6 && (split[1] == "apis" || split[1] == "api") {
-				t.resources = append(t.resources, Resource{
+				t.add(Resource{
 					Group:     split[2],
 					Version:   split[3],
 					Resource:  split[4],
@@ -106,7 +119,7 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 					Name:      split[5],
 				})
 			} else if len(split) == 5 && (split[1] == "apis" || split[1] == "api") {
-				t.resources = append(t.resources, Resource{
+				t.add(Resource{
 					Group:     "",
 					Version:   split[2],
 					Resource:  split[3],
@@ -145,13 +158,10 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 			).DebugContext(t.context, "HTTP Request traced")
 
 			if t.writer != nil {
-				fmt.Fprintf(t.writer, "--- HTTP Request ---\n")
-				fmt.Fprintf(t.writer, "Method: %s\n", req.Method)
-				fmt.Fprintf(t.writer, "URL: %s\n", req.URL.String())
-				fmt.Fprintf(t.writer, "Request Body: %s\n", reqBody)
-				fmt.Fprintf(t.writer, "Response Status: %s\n", resp.Status)
-				fmt.Fprintf(t.writer, "Response Body: %s\n", respBody)
-				fmt.Fprintf(t.writer, "--------------------\n\n")
+				t.mu.Lock()
+				defer t.mu.Unlock()
+				fmt.Fprintf(t.writer, "--- HTTP Request ---\nMethod: %s\nURL: %s\nRequest Body: %s\nResponse Status: %s\nResponse Body: %s\n--------------------\n\n",
+					req.Method, req.URL.String(), reqBody, resp.Status, respBody)
 			}
 		}
 	}
