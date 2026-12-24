@@ -98,7 +98,7 @@ func NewClient(cfg *rest.Config, opts ...ClientOption) (*client, error) {
 	c := &client{
 		settings:   settings,
 		namespace:  settings.Namespace(),
-		restConfig: rest.CopyConfig(cfg),
+		restConfig: cfg,
 		logHandler: slog.DiscardHandler,
 	}
 	c.debugLog = debugLogTo(c.logHandler)
@@ -110,7 +110,7 @@ func NewClient(cfg *rest.Config, opts ...ClientOption) (*client, error) {
 		}
 	}
 
-	c.restConfig.Wrap(func(rt http.RoundTripper) http.RoundTripper { return &refusedNullsTransport{next: rt} })
+	c.restConfig = droppingRefusedNulls(c.restConfig)
 
 	var err error
 	if c.h4, err = helm4.NewClient(c.restConfig, c.h4opts...); err != nil {
@@ -303,6 +303,20 @@ func (c *client) Close() error {
 	return nil
 }
 
+// withRestConfig is c for one operation against cfg. Everything that asks the server uses cfg: the writes and the
+// check of the fields. What c remembers about its own server doesn't count there. The mapper of
+// WithCachedClients stays, as under Helm 3.
+func (c *client) withRestConfig(cfg *rest.Config) *client {
+	own := *c
+	own.restConfig = droppingRefusedNulls(cfg)
+	if c.cachedClients != nil {
+		cached := *c.cachedClients
+		cached.applied, cached.checked, cached.schemas = &appliedObjects{}, &checkedRenders{}, &helm4.Schemas{}
+		own.cachedClients = &cached
+	}
+	return &own
+}
+
 func (c *client) Install(ctx context.Context, releaseName string, chartRef string, cfg *helmconfig.InstallConfig) (*helmconfig.OperationResult, error) {
 	if cfg == nil {
 		cfg = &helmconfig.InstallConfig{}
@@ -320,14 +334,13 @@ func (c *client) Install(ctx context.Context, releaseName string, chartRef strin
 		namespace = cfg.Namespace
 	}
 
-	restCfg := c.restConfig
 	if cfg.RestConfig != nil {
-		restCfg = cfg.RestConfig
+		c = c.withRestConfig(cfg.RestConfig)
 	}
 
 	var rel *helmconfig.Release
 	var obs writeObserver
-	err := c.retryOnStaleMapping(ctx, "install", namespace, restCfg, cfg.ActionConfig,
+	err := c.retryOnStaleMapping(ctx, "install", namespace, c.restConfig, cfg.ActionConfig,
 		func(ac *action.Configuration) error {
 			obs.attach(c, ac)
 			var e error

@@ -2,11 +2,13 @@ package helm4
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/kube"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -138,17 +140,20 @@ func (c *Client) ApplyExisting(info *resource.Info) error {
 	return info.Refresh(obj, true)
 }
 
-// TakeOverFields moves the fields that sources own on a live object, by writes that were not server-side
-// applies, to the Client's field manager. Without it the old entry keeps owning a field the chart drops
-// later, and the field stays for good (core-provider#734, P0.5). It returns the object as it is
-// afterwards; one that needs nothing comes back unchanged and costs no request.
-//
-// The patch carries the object's resourceVersion, so a write in between fails it with a conflict; the next
-// pass does it again. Nothing but managedFields changes.
-func (c *Client) TakeOverFields(info *resource.Info, live runtime.Object, sources []string) (runtime.Object, error) {
-	patch, err := ConvertManagedFields(live, sources, c.fieldManager)
-	if err != nil || patch == nil {
-		return live, err
+// SetManagedFields writes entries as live's managedFields and returns the object as it is afterwards. Nothing
+// else changes. The patch carries the object's resourceVersion, so a write in between fails it with a conflict;
+// the next pass does it again.
+func (c *Client) SetManagedFields(info *resource.Info, live runtime.Object, entries []metav1.ManagedFieldsEntry) (runtime.Object, error) {
+	acc, err := meta.Accessor(live)
+	if err != nil {
+		return nil, err
+	}
+	patch, err := json.Marshal([]map[string]any{
+		{"op": "replace", "path": "/metadata/managedFields", "value": entries},
+		{"op": "replace", "path": "/metadata/resourceVersion", "value": acc.GetResourceVersion()},
+	})
+	if err != nil {
+		return nil, err
 	}
 	h := resource.NewHelper(info.Client, info.Mapping).WithFieldManager(c.fieldManager)
 	obj, err := h.Patch(info.Namespace, info.Name, types.JSONPatchType, patch, nil)

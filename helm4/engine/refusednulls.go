@@ -10,6 +10,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 )
 
 // refusedNullsTransport repeats a server-side apply without the nulls the server refused.
@@ -20,6 +21,13 @@ import (
 // means the same to both, and some mean something: null on a nullable field with a default is not the default. So
 // nothing is dropped on suspicion: only a null we sent, at a field the server names as having the wrong type.
 type refusedNullsTransport struct{ next http.RoundTripper }
+
+// droppingRefusedNulls is a copy of cfg whose requests go through refusedNullsTransport.
+func droppingRefusedNulls(cfg *rest.Config) *rest.Config {
+	cfg = rest.CopyConfig(cfg)
+	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return &refusedNullsTransport{next: rt} })
+	return cfg
+}
 
 func (t *refusedNullsTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := t.next.RoundTrip(r)

@@ -36,7 +36,7 @@ import (
 // being up, and during a GitHub release-download outage (2026-11-08, 504s) it failed on a docs-only PR.
 // A red check could not say whether the PR broke anything.
 //
-// The charts now live in testdata/vendored, pinned by sha256 (SOURCES.md says where each came from).
+// The charts now live in helm/v3/testdata/vendored, once for both packages, pinned by sha256 (SOURCES.md says where each came from).
 // Each test serves them from a server INSIDE the test, of the same kind it used to reach: an HTTP chart
 // repository with an index, an OCI registry, a plain .tgz URL. So the repo, OCI and URL fetch paths are
 // still exercised end to end against real protocol servers (decided by Diego, 2026-11-16), and only
@@ -47,7 +47,7 @@ import (
 // a different dependency, and not the one #96 measured failing.
 
 const (
-	vendoredDir      = "testdata/vendored"
+	vendoredDir      = "../../helm/v3/testdata/vendored"
 	vendoredChartDir = vendoredDir + "/charts"
 	frontendCRDsDir  = vendoredDir + "/frontend-crds"
 )

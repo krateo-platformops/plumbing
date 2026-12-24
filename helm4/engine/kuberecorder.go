@@ -66,7 +66,7 @@ type kubeRecorder struct {
 	// awaitChildDeletes: the operation waits until the children it deletes are gone (UninstallConfig.Wait).
 	awaitChildDeletes bool
 	// takeOver is client.takeOver.
-	takeOver func(target kube.ResourceList, live map[string]runtime.Object) error
+	takeOver func(original, target kube.ResourceList, live map[string]runtime.Object) error
 	mu       sync.Mutex
 	writes   []kubeWrite
 }
@@ -99,10 +99,11 @@ func (r *kubeRecorder) Create(resources kube.ResourceList, options ...kube.Clien
 }
 
 func (r *kubeRecorder) Update(original, target kube.ResourceList, options ...kube.ClientUpdateOption) (*kube.Result, error) {
+	secretsAsStored(original)
 	secretsAsStored(target)
 	live, absent := readLive(target)
 	if r.takeOver != nil {
-		if err := r.takeOver(target, live); err != nil {
+		if err := r.takeOver(original, target, live); err != nil {
 			return &kube.Result{}, err // nothing of the release was written
 		}
 	}

@@ -18,18 +18,6 @@ import (
 // What a write changed: the comparison before and after it, the fields a release owns, and the capped lists
 // a result names them in.
 
-// childWouldChange reports whether applying the rendered target to this live child would actually
-// change the SERVER-PERSISTED state (a real change), as opposed to a server-normalized no-op that
-// merely bumps resourceVersion.
-//
-// Cheap pre-filter: the three-way JSON merge patch (stored-original, target, live). An empty patch
-// means the declared state already matches and live-only fields are preserved -> no change, skip
-// the API round-trip. A NON-empty patch might still be a server no-op (e.g. it removes the
-// apiserver-owned kubernetes.io/metadata.name label, or a Namespace's spec.finalizers, which the
-// server re-adds/preserves), so we confirm the way `kubectl diff` does: a SERVER-SIDE APPLY dry-run
-// of the target (not the raw merge patch — that would delete live-only fields the server keeps).
-// SSA runs the apiserver's defaulting/admission/field-ownership merge, so the returned object is
-// exactly what WOULD be stored; comparing it to live (ignoring purely volatile metadata) tells us
 // semanticallyChanged reports whether a child's content actually changed across the merge — i.e.
 // whether `before` (the live object read in step 4) and `after` (the same object refreshed by the
 // merge in step 5) differ once write-volatile and server-owned metadata are stripped (see

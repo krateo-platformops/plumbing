@@ -66,7 +66,8 @@ func NewRESTClientGetterWithCachedClients(namespace string, kubeConfig []byte, r
 // ToRESTConfig returns a REST config build from a given kubeconfig
 func (c *RESTClientGetter) ToRESTConfig() (*rest.Config, error) {
 	if c.restConfig != nil {
-		return c.restConfig, nil
+		// A copy: cli-runtime writes into what it gets here, and operations run at the same time.
+		return rest.CopyConfig(c.restConfig), nil
 	}
 
 	return clientcmd.RESTConfigFromKubeConfig(c.kubeConfig)

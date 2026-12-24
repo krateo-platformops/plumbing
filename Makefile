@@ -53,7 +53,7 @@ helm4-check: ## Build, vet and test the nested module helm4/ (unit tests, race d
 # none to skip, so the step cannot report `ok` for a run in which they did not execute. Change it with
 # the tests. (The previous recipe wrote `KUBEBUILDER_ASSETS=... go vet && go test`: the variable
 # prefix applied to go vet ONLY, so go test ran without it and every test skipped.)
-HELM4_ENVTEST_COUNT ?= 34
+HELM4_ENVTEST_COUNT ?= 36
 
 .PHONY: helm4-envtest
 helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fail-closed.
@@ -62,7 +62,7 @@ helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fai
 	if [ -z "$$assets" ] || [ ! -d "$$assets" ]; then \
 		echo "setup-envtest returned no usable assets directory ('$$assets'): refusing to run tests that would skip" >&2; exit 1; \
 	fi; \
-	(cd helm4 && go vet -tags envtest ./...); \
+	(cd helm4 && go run ../hack/check-envtest-gating.go && go vet -tags envtest ./...); \
 	KUBEBUILDER_ASSETS="$$assets" EXPECTED_ENVTEST=$(HELM4_ENVTEST_COUNT) helm4/hack/run-envtest.sh
 
 .PHONY: helm4-integration

@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// frontendCRDsCommit is the krateoplatformops/frontend-chart commit testdata/vendored/frontend-crds was
+// frontendCRDsCommit is the krateoplatformops/frontend-chart commit helm/v3/testdata/vendored/frontend-crds was
 // copied from (crd-chart/templates).
 const frontendCRDsCommit = "e83c0ed5750548de41ab7550c34a3799a8cc43d5"
 
