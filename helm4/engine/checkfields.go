@@ -91,6 +91,7 @@ func (f fieldChecker) Run(rendered *bytes.Buffer) (*bytes.Buffer, error) {
 		case err == nil:
 			known.add(one)
 		case isField && !brought[obj.GroupVersionKind().GroupKind()]:
+			undeclared.Object = infoKey(info)
 			refused = append(refused, fmt.Errorf("%s: %w", infoKey(info), undeclared))
 		default:
 			all = false // the write itself will tell

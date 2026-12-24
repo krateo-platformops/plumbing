@@ -91,7 +91,10 @@ func deleteVerdicts(asked, deleted kube.ResourceList, get func(*resource.Info) (
 // (helm.sh/resource-policy: keep, read from the manifest by its unexported filterManifestsToKeep),
 // so this observes helm's decision rather than re-implementing it. Each is a ChangeKept verdict,
 // with the verb the release asked for.
-func keptByUninstall(manifest kube.ResourceList, writes []kubeWrite) []helmconfig.ObjectVerdict {
+//
+// helm does not ask for a child that is gone already either (verifyOwnershipBeforeDelete). That one was not kept:
+// it is ChangeDeleted without a uid, as a delete helm sends and the server answers with NotFound.
+func keptByUninstall(manifest kube.ResourceList, writes []kubeWrite, get func(*resource.Info) (runtime.Object, error)) []helmconfig.ObjectVerdict {
 	asked := map[string]bool{}
 	for _, w := range writes {
 		if w.op == opDelete && !w.hook {
@@ -102,9 +105,14 @@ func keptByUninstall(manifest kube.ResourceList, writes []kubeWrite) []helmconfi
 	}
 	var out []helmconfig.ObjectVerdict
 	for _, info := range manifest {
-		if !asked[infoKey(info)] {
-			out = append(out, verdictOf(info, info.Object, "delete", helmconfig.ChangeKept))
+		if asked[infoKey(info)] {
+			continue
 		}
+		change := helmconfig.ChangeKept
+		if _, err := get(info); apierrors.IsNotFound(err) {
+			change = helmconfig.ChangeDeleted
+		}
+		out = append(out, verdictOf(info, info.Object, "delete", change))
 	}
 	return out
 }

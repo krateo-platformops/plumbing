@@ -251,7 +251,7 @@ func (o *writeObserver) result(rel *helmconfig.Release, contentKeys content.Keys
 	}
 	objs, complete, notAttempted := operationVerdicts(writes, contentKeys, getLive)
 	if manifest != nil {
-		objs = append(objs, keptByUninstall(manifest, writes)...)
+		objs = append(objs, keptByUninstall(manifest, writes, getLive)...)
 		sort.SliceStable(objs, func(i, j int) bool { return verdictKey(objs[i]) < verdictKey(objs[j]) })
 	}
 	return &helmconfig.OperationResult{
