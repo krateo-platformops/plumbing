@@ -81,15 +81,12 @@ func verifyArchiveReader(r io.Reader, opts GetOptions) (io.Reader, error) {
 	if opts.ArchiveDigest == "" {
 		return r, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(r, MaxResponseSize+1))
+	b, err := readLimited(r, -1, MaxResponseSize)
 	if c, ok := r.(io.Closer); ok {
 		_ = c.Close()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read chart archive: %w", err)
-	}
-	if int64(len(b)) > MaxResponseSize {
-		return nil, fmt.Errorf("chart archive exceeds %d bytes", MaxResponseSize)
 	}
 	if err := verifyArchiveBytes(b, opts.ArchiveDigest); err != nil {
 		return nil, err

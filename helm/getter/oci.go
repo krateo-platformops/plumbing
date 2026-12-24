@@ -71,14 +71,15 @@ func (g *ociGetter) getResolved(ctx context.Context, opts GetOptions) (io.Reader
 		return nil, fetchInfo{}, err
 	}
 
+	if chartLayerDesc.Size > MaxResponseSize {
+		return nil, fetchInfo{}, fmt.Errorf("%w: the chart layer of %s, the limit is %d bytes", ErrResponseTooLarge, m.refString, MaxResponseSize)
+	}
+
 	// With a pinned Digest the layer is read whole and verified against the manifest's layer
 	// descriptor before any byte reaches the caller (bounded by MaxResponseSize, as getSigned). The
 	// streaming path below checks only the Docker-Content-Digest header of the response
 	// (oras-go registry/remote/repository.go blobStore.Fetch), not the bytes.
 	if opts.Digest != "" || opts.ArchiveDigest != "" {
-		if chartLayerDesc.Size > MaxResponseSize {
-			return nil, fetchInfo{}, fmt.Errorf("chart layer of %s exceeds %d bytes", m.refString, MaxResponseSize)
-		}
 		b, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
 		if err != nil {
 			return nil, fetchInfo{}, fmt.Errorf("failed to fetch layer %s: %w", chartLayerDesc.Digest, classifyFetchErr(err, "chart layer", opts.Digest != "" || opts.ArchiveDigest != ""))
@@ -95,13 +96,14 @@ func (g *ociGetter) getResolved(ctx context.Context, opts GetOptions) (io.Reader
 
 	// 8. Stream the Layer
 	// repo.Fetch returns an io.ReadCloser connected directly to the HTTP response.
-	// This does NOT load the chart data into memory.
+	// This does NOT load the chart data into memory. The reader has the size limit too: a
+	// registry need not send what its manifest states.
 	rc, err := m.repo.Fetch(ctx, *chartLayerDesc)
 	if err != nil {
 		return nil, fetchInfo{}, fmt.Errorf("failed to start stream for layer %s: %w", chartLayerDesc.Digest, wrapRegistryErr(err))
 	}
 
-	return rc, fetchInfo{uri: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
+	return &limitedReadCloser{ReadCloser: rc, left: MaxResponseSize, limit: MaxResponseSize}, fetchInfo{uri: "oci://" + m.refString, manifestDigest: m.digest, manifestBytes: m.manifestBytes}, nil
 }
 
 // getSigned reads the chart layer and the provenance layer of ONE manifest, so a tag moved between
@@ -128,7 +130,7 @@ func (g *ociGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChar
 		return nil, fmt.Errorf("%w: the manifest of %s has no %s layer (the chart is unsigned)", ErrProvenance, m.refString, ProvLayerMediaType)
 	}
 	if chartLayerDesc.Size > MaxResponseSize || provDesc.Size > MaxResponseSize {
-		return nil, fmt.Errorf("chart or provenance layer of %s exceeds %d bytes", m.refString, MaxResponseSize)
+		return nil, fmt.Errorf("%w: the chart or provenance layer of %s, the limit is %d bytes", ErrResponseTooLarge, m.refString, MaxResponseSize)
 	}
 	chart, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
 	if err != nil {

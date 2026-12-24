@@ -244,7 +244,9 @@ func fetch(ctx context.Context, opts GetOptions) (io.Reader, error) {
 	return bytes.NewReader(body), nil
 }
 
-// ErrResponseTooLarge is returned for a response larger than MaxResponseSize.
+// ErrResponseTooLarge is returned for a chart or index larger than MaxResponseSize, from every source.
+// With an OCI chart asked for by tag alone it can also come from reading the chart, when the registry
+// sends more than its manifest states. Asking again doesn't help.
 var ErrResponseTooLarge = errors.New("response too large")
 
 // maxInitialBuffer is the most readLimited allocates before a byte has arrived.
@@ -271,6 +273,29 @@ func readLimited(r io.Reader, stated, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
 	}
 	return buf.Bytes(), nil
+}
+
+// limitedReadCloser streams at most limit bytes and fails with ErrResponseTooLarge when more arrive.
+// io.LimitReader would end with io.EOF there, and the chart would be cut off without an error.
+type limitedReadCloser struct {
+	io.ReadCloser
+	left  int64 // bytes still allowed, -1 once more than limit arrived
+	limit int64
+}
+
+func (l *limitedReadCloser) Read(p []byte) (int, error) {
+	if l.left < 0 {
+		return 0, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, l.limit)
+	}
+	if int64(len(p)) > l.left+1 {
+		p = p[:l.left+1] // one more than allowed, to tell the end from too much
+	}
+	n, err := l.ReadCloser.Read(p)
+	l.left -= int64(n)
+	if l.left < 0 {
+		return n - 1, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, l.limit)
+	}
+	return n, err
 }
 
 func newHTTPClient(opts GetOptions) *http.Client {
