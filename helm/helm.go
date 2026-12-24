@@ -506,9 +506,13 @@ type OperationResult struct {
 	// was created, changed or deleted, with the UID it had. Never mixed into Objects: a hook object is not a
 	// child of the release, and a hook that runs before and after an upgrade is there twice.
 	//
-	// An object an earlier run left behind, deleted only to be created again (before-hook-creation), has no
-	// entry of its own: the creation, with the new UID, stands for both. An object that its delete policy
-	// removes again in the same operation has two, created and deleted, because it existed in between.
+	// Every object has its own entries, by UID. One an earlier run left behind and helm deletes to create it
+	// again (before-hook-creation) is ChangeDeleted with its old UID, and the new one is ChangeCreated with
+	// its own. One that its delete policy removes again in the same operation is created and deleted. A
+	// deletion of something that was not there has no entry, although helm reports it as done.
+	//
+	// A deletion the apiserver refused reads as in Objects: Verb "delete", ChangeDeleteNotDone, the UID of the
+	// object that is still there. A failed creation is Verb "create", ChangeCreateFailed.
 	//
 	// Nil from an implementation that only counts them in HooksExcluded (helm/v3).
 	Hooks []ObjectVerdict
