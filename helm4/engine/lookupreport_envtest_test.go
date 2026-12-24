@@ -18,8 +18,9 @@ import (
 )
 
 // plumbing#322/#332: the read of each target that decides whether the merge strips apply (Reconcile's
-// step 4, the heal's and the retry's readLive) marks a target absent on ANY error. The decision is
-// unchanged; a failure other than NotFound is now reported to the client's debug log, once per target.
+// step 4, the heal's and the retry's readLive) marks a target absent on ANY error, and a failure other than
+// NotFound is reported to the client's debug log, once per target. Reconcile and the heal then leave such a
+// target alone and return the error; the upgrade and the retry read it again before they write.
 
 // denyGets answers the first n GETs of .../configmaps/<name> for each name in deny with the status
 // code, in place of the apiserver; later reads (helm's own) reach it. So what differs between two
@@ -103,7 +104,7 @@ func TestEnvtest_LookupFailuresAreReportedOnEveryReadThatProducesAbsent(t *testi
 	t.Cleanup(func() { _ = hc2.Close() })
 	ctx := context.Background()
 
-	// Forbidden and NotFound make the target absent alike; only the first is reported.
+	// Only a failure is reported, not a target that is not there.
 	cases := []struct {
 		name     string
 		code     int
@@ -124,8 +125,11 @@ func TestEnvtest_LookupFailuresAreReportedOnEveryReadThatProducesAbsent(t *testi
 			}
 			outcomes[c.name] = outcomeOf(res, rerr, rel)
 		}
-		if outcomes["forbidden"] != outcomes["notfound"] {
-			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		if o := outcomes["forbidden"]; !strings.Contains(o, "reading v1/ConfigMap/default/REL-a") || !strings.HasSuffix(o, "changed:false") {
+			t.Errorf("a target that cannot be read: %q, want the error and no change", o)
+		}
+		if o := outcomes["notfound"]; o != "err:<nil> changed:false" {
+			t.Errorf("a target that is not there: %q", o)
 		}
 	})
 
@@ -153,8 +157,11 @@ func TestEnvtest_LookupFailuresAreReportedOnEveryReadThatProducesAbsent(t *testi
 			h := res.FailedReleaseHeal
 			outcomes[c.name] = fmt.Sprintf("%s heal err=%v created=%d patched=%d", outcomeOf(res, rerr, rel), h.Err, h.Created, h.PatchedUpdated)
 		}
-		if outcomes["forbidden"] != outcomes["notfound"] {
-			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		if o := outcomes["forbidden"]; !strings.Contains(o, "heal err=healing against revision 2") || !strings.HasSuffix(o, "created=0 patched=0") {
+			t.Errorf("a target that cannot be read: %q, want the heal's error and nothing written", o)
+		}
+		if o := outcomes["notfound"]; !strings.Contains(o, "heal err=<nil>") {
+			t.Errorf("a target that is not there: %q", o)
 		}
 	})
 
