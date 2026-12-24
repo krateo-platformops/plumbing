@@ -167,6 +167,10 @@ func TestEnvtest_HealFailedRelease(t *testing.T) {
 		if got := e.data(t, rel+"-b"); got != "b" {
 			t.Errorf("b = %q, want recreated", got)
 		}
+		if b, err := e.kube.CoreV1().ConfigMaps("default").Get(context.Background(), rel+"-b", metav1.GetOptions{}); err != nil ||
+			helmMarks(b.Labels, b.Annotations) != [3]string{"Helm", rel, "default"} {
+			t.Errorf("b was recreated without helm's marks: %v, %v", b.Annotations, err)
+		}
 		if got := e.data(t, rel+"-new"); got != "<absent>" {
 			t.Errorf("new = %q: the heal applied the failed render", got)
 		}

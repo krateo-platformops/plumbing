@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-24 — helm/v3: what Reconcile creates carries Helm's ownership marks**:
+  An object that the merge of `Reconcile` or the heal of a failed release creates now has `app.kubernetes.io/managed-by: Helm` and the `meta.helm.sh/release-*` annotations from the start. Until now it had none. When the stored release did not name the object yet (its kind is served only now, or a `lookup` has an answer only now), the upgrade that follows failed with `invalid ownership metadata`; with `TakeOwnership` it passed, but a custom resource stayed unmarked until the revision after that one. `helm4` already sets them.
+
 - **2026-12-24 — helm4/engine: plumbing/helm's client on Helm 4, first part**:
   The new package `helm4/engine` implements `helm.Client` with Helm 4: install, upgrade, rollback, uninstall, template, get, list and history, with the same configs, results and typed errors as `helm/v3`. `Reconcile`, `InstallConfig.RetryFailed` and `SettleInterruptedInstall` are not in it yet and are refused with `ReasonNotYet`; no consumer can move before they are there, so no `helm4` tag follows from this change.
 
