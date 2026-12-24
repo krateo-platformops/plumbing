@@ -10,8 +10,11 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/releaseutil"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/yaml"
 )
 
@@ -19,6 +22,9 @@ import (
 // the one it rolls back to before it writes, and one kind that is not served fails the build. An
 // upgrade that removes a CompositionDefinition removes a CRD, so an upgrade interrupted after that
 // could never be rolled back, and every attempt left another pending revision behind.
+//
+// Hooks are not part of either manifest: a pre-rollback or post-rollback hook of a kind that is not
+// served still fails the rollback.
 
 // manifestDoc is one document of a stored manifest. A document without a readable head has no kind
 // and is never left out.
@@ -71,24 +77,63 @@ func manifestDocs(manifest, releaseNamespace string) []manifestDoc {
 	return docs
 }
 
-// unservedDocs returns the documents whose API version mapper does not know. Any other answer of the
-// mapper is an error: an object is not left out because discovery could not be read.
-func unservedDocs(docs []manifestDoc, mapper apimeta.RESTMapper) ([]manifestDoc, error) {
+// unservedDocs returns the documents whose API version the cluster does not serve. mapper only says
+// which ones to ask about: it answers "no match" as well when discovery of that one group failed, as
+// for an aggregated API whose server is down.
+func unservedDocs(docs []manifestDoc, mapper apimeta.RESTMapper, server groupVersionLister) ([]manifestDoc, error) {
 	var out []manifestDoc
+	asked := map[schema.GroupVersionKind]bool{}
 	for _, d := range docs {
 		if d.gvk.Empty() {
 			continue
 		}
-		_, err := mapper.RESTMapping(d.gvk.GroupKind(), d.gvk.Version)
-		switch {
-		case err == nil:
-		case apimeta.IsNoMatchError(err):
+		served, known := asked[d.gvk]
+		if !known {
+			_, err := mapper.RESTMapping(d.gvk.GroupKind(), d.gvk.Version)
+			switch {
+			case err == nil:
+				served = true
+			case !apimeta.IsNoMatchError(err):
+				return nil, fmt.Errorf("asking whether %s is served: %w", d.gvk, err)
+			default:
+				if served, err = kindServed(server, d.gvk); err != nil {
+					return nil, err
+				}
+				if served {
+					return nil, fmt.Errorf("%s is served, but discovery did not list it a moment ago", d.gvk)
+				}
+			}
+			asked[d.gvk] = served
+		}
+		if !served {
 			out = append(out, d)
-		default:
-			return nil, fmt.Errorf("asking whether %s is served: %w", d.gvk, err)
 		}
 	}
 	return out, nil
+}
+
+// groupVersionLister is the part of a discovery client kindServed needs. It must not be a cached one:
+// a cache answers for a group it does not know with an error of its own, not with the server's 404.
+type groupVersionLister interface {
+	ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error)
+}
+
+// kindServed asks the API server itself for gvk's group version. Only its 404, or a list without the
+// kind, says "not served"; anything else that is not a list says nothing, and is an error.
+func kindServed(server groupVersionLister, gvk schema.GroupVersionKind) (bool, error) {
+	list, err := server.ServerResourcesForGroupVersion(gvk.GroupVersion().String())
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("asking whether %s is served: %w", gvk, err)
+	}
+	for _, r := range list.APIResources {
+		if r.Kind == gvk.Kind && !strings.Contains(r.Name, "/") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // leaveOutUnserved makes ac's rollback of releaseName to revision to (0 is the one before the latest,
@@ -114,6 +159,10 @@ func (c *client) leaveOutUnserved(ac *action.Configuration, releaseName string, 
 	if err != nil {
 		return nil, fmt.Errorf("rest mapper: %w", err)
 	}
+	server, err := discovery.NewDiscoveryClientForConfig(c.restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("discovery client: %w", err)
+	}
 	manifests := map[string][]manifestDoc{}
 	var all []manifestDoc
 	for _, m := range []string{last.Manifest, target.Manifest} {
@@ -122,7 +171,7 @@ func (c *client) leaveOutUnserved(ac *action.Configuration, releaseName string, 
 			all = append(all, manifests[m]...)
 		}
 	}
-	unserved, err := unservedDocs(all, mapper)
+	unserved, err := unservedDocs(all, mapper, server)
 	if err != nil {
 		return nil, err
 	}

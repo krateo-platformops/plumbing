@@ -14,7 +14,9 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
@@ -157,5 +159,56 @@ func TestEnvtest_RollbackLeavesOutWhatIsNotServed(t *testing.T) {
 	last, err := probe.Get(ctx, "moved", metav1.GetOptions{})
 	if err != nil || last.GetUID() != before.GetUID() {
 		t.Errorf("the object was recreated by the reconcile (%v)", err)
+	}
+}
+
+// The API server of an aggregated API is down. Discovery then lists nothing for its group, and a mapper
+// says "no match", but its objects are there: the rollback must not go through without them.
+func TestEnvtest_RollbackNeedsAnAnswerAboutEveryGroup(t *testing.T) {
+	hc := envtestClient(t)
+	ctx := context.Background()
+	url := serveFiles(t, map[string]string{"Chart.yaml": chartYAML, "templates/cm.yaml": valuedCM("cm", "default")})
+	if _, err := hc.Install(ctx, "agg", url, &helmconfig.InstallConfig{Namespace: "default"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if _, err := hc.Upgrade(ctx, "agg", url, &helmconfig.UpgradeConfig{ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"k": "w"}}}); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	service := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService",
+		"metadata": map[string]any{"name": "v1.down.krateo.io"},
+		"spec": map[string]any{"group": "down.krateo.io", "version": "v1", "groupPriorityMinimum": int64(1000), "versionPriority": int64(10),
+			"insecureSkipTLSVerify": true, "service": map[string]any{"name": "none", "namespace": "default"}},
+	}}
+	services := dynamic.NewForConfigOrDie(hc.restConfig).Resource(schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"})
+	if _, err := services.Create(ctx, service, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	disco := kubernetes.NewForConfigOrDie(hc.restConfig).Discovery()
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
+		_, err := disco.ServerResourcesForGroupVersion("down.krateo.io/v1")
+		return apierrors.IsServiceUnavailable(err), nil
+	}); err != nil {
+		t.Fatalf("the aggregated API never answered 503: %v", err)
+	}
+	store, err := hc.conditionalReleases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.Get("agg", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Manifest += "---\napiVersion: down.krateo.io/v1\nkind: Thing\nmetadata:\n  name: thing\n"
+	if err := store.Update(first); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = hc.Rollback(ctx, "agg", &helmconfig.RollbackConfig{ReleaseVersion: 1, LeaveOutUnserved: true})
+	if err == nil || !strings.Contains(err.Error(), "asking whether down.krateo.io/v1, Kind=Thing is served") {
+		t.Errorf("rollback = %v, want it to fail: nobody can say whether the kind is served", err)
+	}
+	if last, err := store.Last("agg"); err != nil || last.Version != 2 {
+		t.Errorf("the latest revision is %+v (%v), want 2: nothing may be written", last, err)
 	}
 }
