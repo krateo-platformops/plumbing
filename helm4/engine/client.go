@@ -637,6 +637,9 @@ func (c *client) install(ctx context.Context, namespace, releaseName, chartRef s
 		rel, err = run(ctx)
 	}
 	if err != nil {
+		if nameInUse(err) {
+			return nil, fmt.Errorf("install failed: %w: %w", ErrNameInUse, err)
+		}
 		return nil, fmt.Errorf("install failed: %w", helm4.WrapApplyError(classifyTemplateExecution(err)))
 	}
 
@@ -786,6 +789,15 @@ func rollbackContentKeysOf(cfg *helmconfig.RollbackConfig) content.Keys {
 		return content.Keys{}
 	}
 	return content.Keys{Annotations: cfg.ContentAnnotations, Labels: cfg.ContentLabels}
+}
+
+// ErrNameInUse is an install helm refused because a release of that name is there that it may not
+// replace. Nothing was written, and what holds the name is not this call's.
+var ErrNameInUse = errors.New("the release name is in use")
+
+// nameInUse matches helm's refusal by its text, the only form helm exposes. Helm 3 words it "re-use".
+func nameInUse(err error) bool {
+	return strings.Contains(err.Error(), "cannot reuse a name that is still in use")
 }
 
 // helmPendingMessage is helm's action.errPending, which helm does not export: the only signal its
