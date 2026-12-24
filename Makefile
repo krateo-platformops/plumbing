@@ -67,7 +67,7 @@ helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fai
 
 # helm4/takeover is a module of its own (Helm 3 and Helm 4 in one test, never tagged), so the target above doesn't
 # reach it. The same rules: exactly this many tests have to pass, and none may skip.
-HELM4_TAKEOVER_ENVTEST_COUNT ?= 3
+HELM4_TAKEOVER_ENVTEST_COUNT ?= 4
 
 .PHONY: helm4-takeover-envtest
 helm4-takeover-envtest: setup-envtest ## Run helm4/takeover's real-apiserver (envtest) tests, fail-closed.
