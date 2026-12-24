@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-24 — helm4: requires plumbing v1.149.2**:
+  `helm4/go.mod` moves from root v1.141.0 to v1.149.2, and with it to `golang.org/x/net` v0.64.0. Of the root packages `helm4` uses, `conditions` is unchanged in between except for test data, and `valuesschema` reads the subchart archives of a chart within Helm's limits (v1.149.0).
+
 - **2026-12-24 — dependencies: golang.org/x/net v0.64.0, toolchain go1.26.12**:
   Security updates: GO-2026-7051 and GO-2026-7052 are fixed in `golang.org/x/net` v0.64.0 and in the standard library of Go 1.26.12 and 1.27.5. The `toolchain` line only decides what this repository is built and scanned with; a consumer gets the standard library of its own toolchain, so it checks its own `go.mod` and builder image. No code change. The provenance test signs with `github.com/ProtonMail/go-crypto`, as Helm does since 3.22, since `golang.org/x/crypto` v0.60 no longer carries `openpgp`.
 
