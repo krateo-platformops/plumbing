@@ -96,7 +96,7 @@ func unservedDocs(docs []manifestDoc, mapper apimeta.RESTMapper, server groupVer
 			case !apimeta.IsNoMatchError(err):
 				return nil, fmt.Errorf("asking whether %s is served: %w", d.gvk, err)
 			default:
-				if served, err = kindServed(server, d.gvk); err != nil {
+				if served, err = kindIsServed(server, d.gvk); err != nil {
 					return nil, err
 				}
 				if served {
@@ -112,15 +112,15 @@ func unservedDocs(docs []manifestDoc, mapper apimeta.RESTMapper, server groupVer
 	return out, nil
 }
 
-// groupVersionLister is the part of a discovery client kindServed needs. It must not be a cached one:
+// groupVersionLister is the part of a discovery client kindIsServed needs. It must not be a cached one:
 // a cache answers for a group it does not know with an error of its own, not with the server's 404.
 type groupVersionLister interface {
 	ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error)
 }
 
-// kindServed asks the API server itself for gvk's group version. Only its 404, or a list without the
+// kindIsServed asks the API server itself for gvk's group version. Only its 404, or a list without the
 // kind, says "not served"; anything else that is not a list says nothing, and is an error.
-func kindServed(server groupVersionLister, gvk schema.GroupVersionKind) (bool, error) {
+func kindIsServed(server groupVersionLister, gvk schema.GroupVersionKind) (bool, error) {
 	list, err := server.ServerResourcesForGroupVersion(gvk.GroupVersion().String())
 	if apierrors.IsNotFound(err) {
 		return false, nil
