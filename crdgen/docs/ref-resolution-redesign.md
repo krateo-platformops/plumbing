@@ -227,6 +227,9 @@ Every object node that has `properties` or an `additionalProperties` schema is e
 ### 7.5 Composition (`allOf` / `oneOf` / `anyOf`)
 - **`allOf`**: deep-merge member schemas (properties union, `required` union, keyword intersection
   with conflict → widen). This is what `schemas.AllOf` intends today, done on the inlined tree.
+  `required` counts from every part, also from one that declares no fields (plumbing#347). The keyword
+  intersection isn't built: a validation the merge can't carry, the type of a string or list included,
+  is a `ConstraintDropped` naming the part and the keywords.
   CEL (`x-kubernetes-validations`) beside or inside an `allOf` (plumbing#312): the node's own rules
   are carried as authored whatever junctors sit beside them; the rules of each unconditional member
   (it constrains the same value as its parent) are hoisted onto the parent in member order, after the
