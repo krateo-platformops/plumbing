@@ -53,7 +53,7 @@ helm4-check: ## Build, vet and test the nested module helm4/ (unit tests, race d
 # none to skip, so the step cannot report `ok` for a run in which they did not execute. Change it with
 # the tests. (The previous recipe wrote `KUBEBUILDER_ASSETS=... go vet && go test`: the variable
 # prefix applied to go vet ONLY, so go test ran without it and every test skipped.)
-HELM4_ENVTEST_COUNT ?= 16
+HELM4_ENVTEST_COUNT ?= 34
 
 .PHONY: helm4-envtest
 helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fail-closed.
@@ -64,6 +64,11 @@ helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fai
 	fi; \
 	(cd helm4 && go vet -tags envtest ./...); \
 	KUBEBUILDER_ASSETS="$$assets" EXPECTED_ENVTEST=$(HELM4_ENVTEST_COUNT) helm4/hack/run-envtest.sh
+
+.PHONY: helm4-integration
+helm4-integration: ## Run helm4/'s integration tests (real kind cluster, needs Docker).
+	@mkdir -p $(LOCALBIN)
+	cd helm4 && KUBECONFIG=$(INTEGRATION_KUBECONFIG) go test -tags integration ./engine/ -count=1 -p 1 -timeout 45m
 
 .PHONY: test-envtest
 test-envtest: setup-envtest ## Run the envtest (real-apiserver) functional cache-staleness tests.

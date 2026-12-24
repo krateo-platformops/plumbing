@@ -5,7 +5,7 @@
 # number of top-level TestEnvtest* tests. It fails when:
 #   - the assets are unset or not a directory (an empty path used to make every test SKIP and the step
 #     report `ok`);
-#   - any test in the package skipped;
+#   - any test of the module skipped;
 #   - the number of TestEnvtest* tests that PASSED is not exactly EXPECTED_ENVTEST (a deleted, renamed
 #     or build-tag-excluded test would otherwise lower the count silently);
 #   - the number of TestEnvtest* functions declared in the sources differs from EXPECTED_ENVTEST.
@@ -19,14 +19,14 @@ if [ -z "${KUBEBUILDER_ASSETS:-}" ] || [ ! -d "$KUBEBUILDER_ASSETS" ]; then
 fi
 echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
 ls "$KUBEBUILDER_ASSETS"
-declared=$(grep -h '^func TestEnvtest' *_test.go | wc -l | tr -d ' ')
+declared=$(grep -rh '^func TestEnvtest' --include='*_test.go' . | wc -l | tr -d ' ')
 if [ "$declared" != "$EXPECTED_ENVTEST" ]; then
   echo "::error::$declared TestEnvtest* functions are declared, EXPECTED_ENVTEST=$EXPECTED_ENVTEST: update both together" >&2
   exit 1
 fi
 out="$(mktemp)"
 rc=0
-go test -tags envtest ./... -race -count=1 -v -json > "$out" || rc=$?
+go test -tags envtest ./... -race -count=1 -timeout 40m -v -json > "$out" || rc=$?
 python3 - "$out" "$EXPECTED_ENVTEST" "$rc" <<'PY'
 import json, sys
 path, expected, rc = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
