@@ -498,8 +498,15 @@ func (c *client) Rollback(ctx context.Context, releaseName string, cfg *helmconf
 	// creates, patches and deletes children, and a caller recording one audit record per child write
 	// must see them.
 	var obs writeObserver
+	var notServed []string
 	err := c.retryOnStaleMapping(ctx, "rollback", c.namespace, c.restConfig, nil,
 		func(ac *action.Configuration) error {
+			if cfg.LeaveOutUnserved {
+				var e error
+				if notServed, e = c.leaveOutUnserved(ac, releaseName, cfg.ReleaseVersion); e != nil {
+					return fmt.Errorf("rollback failed: %w", e)
+				}
+			}
 			obs.attach(ac)
 			rollbackClient := action.NewRollback(ac)
 			applyRollbackConfig(rollbackClient, cfg)
@@ -508,19 +515,24 @@ func (c *client) Rollback(ctx context.Context, releaseName string, cfg *helmconf
 			}
 			return nil
 		})
+	result := func(rel *helmconfig.Release) *helmconfig.OperationResult {
+		r := obs.result(rel, rollbackContentKeysOf(cfg), nil)
+		r.NotServed = notServed
+		return r
+	}
 	if err != nil {
 		// A failed rollback still returns what it wrote: helm's update continues past per-object
 		// errors, so some children may have changed.
-		return obs.result(nil, rollbackContentKeysOf(cfg), nil), err
+		return result(nil), err
 	}
 
 	rel, err := c.GetRelease(ctx, releaseName, &helmconfig.GetConfig{})
 	if err != nil {
 		// The rollback's writes happened; only the re-read of the release failed.
-		return obs.result(nil, rollbackContentKeysOf(cfg), nil), fmt.Errorf("failed to get release after rollback: %w", err)
+		return result(nil), fmt.Errorf("failed to get release after rollback: %w", err)
 	}
 
-	return obs.result(rel, rollbackContentKeysOf(cfg), nil), nil
+	return result(rel), nil
 }
 
 func (c *client) install(ctx context.Context, namespace, releaseName, chartRef string, cfg *helmconfig.InstallConfig, actionConfig *action.Configuration) (*helmconfig.Release, error) {

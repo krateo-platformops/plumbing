@@ -498,6 +498,9 @@ type OperationResult struct {
 	// Objects leaves out. A hook helm deletes and recreates (its default delete policy,
 	// before-hook-creation) counts twice: the delete and the create are both writes.
 	HooksExcluded int
+	// NotServed names the objects a Rollback with LeaveOutUnserved left out, as
+	// "group/version/Kind/namespace/name", sorted.
+	NotServed []string
 }
 
 // Client is the interface that the rest of your app uses.
@@ -674,6 +677,15 @@ type RollbackConfig struct {
 	// who may do what must read as a change, not metadataOnly. Empty, none is content.
 	ContentAnnotations []string
 	ContentLabels      []string
+	// LeaveOutUnserved leaves out of the rollback the objects whose API version the cluster does not
+	// serve. Without it one such object, in the latest revision or in the one rolled back to, fails the
+	// rollback before it writes anything, and leaves its new revision pending. It is for clearing an
+	// interrupted upgrade that had already removed a CRD: no later attempt could succeed either.
+	//
+	// An object left out is neither written nor deleted, also where the other revision names it at a
+	// version that is served. The new revision's manifest still names it, as the revision rolled back to
+	// does. OperationResult.NotServed lists what was left out.
+	LeaveOutUnserved bool
 }
 
 type UninstallConfig struct {
