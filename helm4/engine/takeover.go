@@ -34,7 +34,7 @@ var heldByHelm3 = []string{"controller"}
 
 // takeOver does it for each live target, before the target is written. original is the release as it is
 // stored. live is brought up to date. Every write to a release's children goes through here first
-// (kubeRecorder.Update, Reconcile, healFailedRelease), so no path can forget it.
+// (kubeRecorder.Update, Reconcile), so no path can forget it.
 func (c *client) takeOver(original, target kube.ResourceList, live map[string]runtime.Object) error {
 	var errs []error
 	for _, info := range target {

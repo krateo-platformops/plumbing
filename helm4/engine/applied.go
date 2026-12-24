@@ -3,9 +3,12 @@ package engine
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"maps"
+	"slices"
 	"sync"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -27,10 +30,11 @@ type appliedObjects struct {
 type appliedState struct {
 	render          [sha256.Size]byte
 	resourceVersion string
-	generation      int64
+	// content is the object without metadata and status.
+	content, status [sha256.Size]byte
 }
 
-// maxAppliedObjects bounds the memory: about 150 bytes per object. A full map is dropped as a whole, which
+// maxAppliedObjects bounds the memory: about 250 bytes per object. A full map is dropped as a whole, which
 // costs one apply per object.
 const maxAppliedObjects = 100_000
 
@@ -47,9 +51,10 @@ func (a *appliedObjects) remember(render, after runtime.Object) {
 	a.by[uid] = st
 }
 
-// still reports that live is as the last apply of the same render left it: at the same resourceVersion, or,
-// for a kind that counts its changes in metadata.generation, at the same generation with the render's
-// labels and annotations in place. A status written since does not matter, and neither changes generation.
+// still reports that live is as the last apply of the same render left it: at the same resourceVersion, or with
+// the same content and the render's labels and annotations in place. A status written since through the status
+// subresource does not matter: an apply could not change it. metadata.generation is no substitute for the
+// content: a PriorityClass keeps generation 1 whatever is changed in it.
 func (a *appliedObjects) still(render, live runtime.Object) bool {
 	uid, now, ok := stateOf(render, live)
 	if a == nil || !ok {
@@ -64,7 +69,14 @@ func (a *appliedObjects) still(render, live runtime.Object) bool {
 	if last.resourceVersion == now.resourceVersion {
 		return true
 	}
-	return now.generation != 0 && last.generation == now.generation && covers(metadataOf(live), metadataOf(render))
+	return last.content == now.content && (last.status == now.status || hasStatusWriter(live)) && covers(metadataOf(live), metadataOf(render))
+}
+
+// hasStatusWriter reports that somebody wrote obj through the status subresource, so the kind has one, and a
+// write to the object itself does not touch the status.
+func hasStatusWriter(obj runtime.Object) bool {
+	acc, err := meta.Accessor(obj)
+	return err == nil && slices.ContainsFunc(acc.GetManagedFields(), func(e metav1.ManagedFieldsEntry) bool { return e.Subresource == "status" })
 }
 
 func stateOf(render, obj runtime.Object) (uid string, st appliedState, ok bool) {
@@ -75,13 +87,27 @@ func stateOf(render, obj runtime.Object) (uid string, st appliedState, ok bool) 
 	if err != nil || acc.GetUID() == "" || acc.GetResourceVersion() == "" {
 		return "", st, false
 	}
-	// Without the trace stamps, which differ on every render. Map keys are sorted, so the same render gives
-	// the same bytes.
-	body, err := json.Marshal(withoutTraceStamps(contentOf(render)))
-	if err != nil {
+	content := maps.Clone(contentOf(obj))
+	if content == nil {
 		return "", st, false
 	}
-	return string(acc.GetUID()), appliedState{render: sha256.Sum256(body), resourceVersion: acc.GetResourceVersion(), generation: acc.GetGeneration()}, true
+	status := content["status"]
+	delete(content, "metadata")
+	delete(content, "status")
+	st.resourceVersion = acc.GetResourceVersion()
+	for _, d := range []struct {
+		to *[sha256.Size]byte
+		of any
+		// Without the trace stamps, which differ on every render. Map keys are sorted, so the same render
+		// gives the same bytes.
+	}{{&st.render, withoutTraceStamps(contentOf(render))}, {&st.content, content}, {&st.status, status}} {
+		body, err := json.Marshal(d.of)
+		if err != nil {
+			return "", appliedState{}, false
+		}
+		*d.to = sha256.Sum256(body)
+	}
+	return string(acc.GetUID()), st, true
 }
 
 func metadataOf(obj runtime.Object) map[string]any {

@@ -2,10 +2,10 @@ package engine
 
 import (
 	"errors"
+	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
-	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/kube"
 	kubefake "helm.sh/helm/v4/pkg/kube/fake"
@@ -148,17 +148,24 @@ func equalStrings(a, b []string) bool {
 // An uninstall's kept children are the release's children helm never sent a delete for: it
 // filtered them out itself (helm.sh/resource-policy: keep). A hook delete does not count as asked.
 func TestKeptByUninstall(t *testing.T) {
-	manifest := kube.ResourceList{cmI("a", "r"), cmI("b", "r"), cmI("keep", "r")}
+	manifest := kube.ResourceList{cmI("a", "r"), cmI("b", "r"), cmI("gone", "r"), cmI("keep", "r")}
+	get := func(info *resource.Info) (runtime.Object, error) {
+		if info.Name == "gone" {
+			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, info.Name)
+		}
+		return info.Object, nil
+	}
 	writes := []kubeWrite{
 		{op: opDelete, resources: kube.ResourceList{cmI("a", "r"), cmI("b", "r")}},
 		{op: opDelete, hook: true, resources: kube.ResourceList{cmI("keep", "r")}},
 	}
-	if got := changes(keptByUninstall(manifest, writes)); !equalStrings(got, []string{"keep:kept:delete"}) {
-		t.Errorf("kept = %v, want [keep:kept:delete]", got)
+	// helm does not ask for a child that is gone either.
+	if got := changes(keptByUninstall(manifest, writes, get)); !equalStrings(got, []string{"gone:deleted:delete", "keep:kept:delete"}) {
+		t.Errorf("kept = %v, want [gone:deleted:delete keep:kept:delete]", got)
 	}
 	// Control: when helm asked to delete everything, nothing is kept.
 	all := []kubeWrite{{op: opDelete, resources: manifest}}
-	if got := keptByUninstall(manifest, all); len(got) != 0 {
+	if got := keptByUninstall(manifest, all, get); len(got) != 0 {
 		t.Errorf("nothing was filtered, but kept = %v", changes(got))
 	}
 }

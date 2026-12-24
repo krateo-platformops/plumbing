@@ -1,6 +1,10 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -8,6 +12,7 @@ import (
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"helm.sh/helm/v4/pkg/action"
+
 	"helm.sh/helm/v4/pkg/kube"
 	release "helm.sh/helm/v4/pkg/release/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -49,7 +54,7 @@ type kubeWrite struct {
 	live   map[string]runtime.Object
 	absent map[string]bool
 	// unread, of a hook write, are the objects whose state before the call could not be read.
-	unread map[string]bool
+	unread map[string]error
 	// owned is, for an Update, the fields helm can write on each target (ownedFieldMasks), taken
 	// before the call because the call refreshes target in place.
 	owned  map[string]fieldMask
@@ -90,7 +95,7 @@ func (r *kubeRecorder) Create(resources kube.ResourceList, options ...kube.Clien
 	secretsAsStored(resources)
 	w := kubeWrite{op: opCreate, hook: allHooks(resources), resources: resources}
 	if w.hook {
-		w.live, w.unread = readHooks(resources) // a server-side apply creates or changes, depending on it
+		w.live, _, w.unread = readLive(resources) // a server-side apply creates or changes, depending on it
 	}
 	res, err := r.fullKube.Create(resources, options...)
 	w.result, w.err = res, err
@@ -101,7 +106,12 @@ func (r *kubeRecorder) Create(resources kube.ResourceList, options ...kube.Clien
 func (r *kubeRecorder) Update(original, target kube.ResourceList, options ...kube.ClientUpdateOption) (*kube.Result, error) {
 	secretsAsStored(original)
 	secretsAsStored(target)
-	live, absent := readLive(target)
+	// Helm reads each target once more and would go on if that read succeeds. What the chart dropped from an
+	// object nobody could read here would then stay for good: the next revision no longer names it.
+	live, absent, unread := readLive(target)
+	if err := unreadError(unread); err != nil {
+		return &kube.Result{}, err // nothing of the release was written
+	}
 	if r.takeOver != nil {
 		if err := r.takeOver(original, target, live); err != nil {
 			return &kube.Result{}, err // nothing of the release was written
@@ -126,7 +136,7 @@ func secretsAsStored(l kube.ResourceList) {
 func (r *kubeRecorder) Delete(resources kube.ResourceList, policy metav1.DeletionPropagation) (*kube.Result, []error) {
 	w := kubeWrite{op: opDelete, hook: allHooks(resources), resources: resources}
 	if w.hook {
-		w.live, w.unread = readHooks(resources) // helm calls an object that was not there deleted as well
+		w.live, _, w.unread = readLive(resources) // helm calls an object that was not there deleted as well
 	}
 	res, errs := r.fullKube.Delete(resources, policy)
 	w.result, w.errs = res, errs
@@ -168,51 +178,47 @@ func allHooks(l kube.ResourceList) bool {
 }
 
 // readLive reads each target's live state with a GET that leaves the info untouched, as
-// Reconcile's step 4 does. A failed GET (typically NotFound) marks the child absent: helm's update
-// will create it, and the create's own outcome is in the result.
-func readLive(target kube.ResourceList) (map[string]runtime.Object, map[string]bool) {
-	return readLiveReporting(target, nil, false)
-}
-
-// readHooks is readLive with the difference between not there and not readable.
-func readHooks(l kube.ResourceList) (live map[string]runtime.Object, unread map[string]bool) {
-	live, unread = map[string]runtime.Object{}, map[string]bool{}
-	for _, info := range l {
-		if info == nil || info.Mapping == nil || info.Client == nil {
-			continue
-		}
-		obj, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
-		switch {
-		case err == nil:
-			live[infoKey(info)] = obj
-		case !apierrors.IsNotFound(err):
-			unread[infoKey(info)] = true
-		}
-	}
-	return live, unread
-}
-
-// readLiveReporting is readLive for the reads whose `absent` decides a merge strip: a failure other
-// than NotFound is reported to logf (slog.Debug when nil), once per target, because it makes the
-// object read as "not live" and keeps it as rendered. The decision is readLive's: absent either way.
-func readLiveReporting(target kube.ResourceList, logf debugLog, report bool) (map[string]runtime.Object, map[string]bool) {
-	live := make(map[string]runtime.Object, len(target))
-	absent := make(map[string]bool, len(target))
+// Reconcile's step 4 does. absent are those that are not there: helm's update will create them, and the
+// create's own outcome is in the result. unread are those whose read failed otherwise, with the error: whether
+// they are there is not known.
+func readLive(target kube.ResourceList) (live map[string]runtime.Object, absent map[string]bool, unread map[string]error) {
+	live, absent, unread = make(map[string]runtime.Object, len(target)), make(map[string]bool, len(target)), map[string]error{}
 	for _, info := range target {
 		if info == nil || info.Mapping == nil || info.Client == nil {
 			continue
 		}
 		obj, err := resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name)
-		if err != nil {
-			absent[infoKey(info)] = true
-			if report {
-				reportReadFailure(logf, infoKey(info), err)
-			}
-			continue
+		switch key := infoKey(info); {
+		case err == nil:
+			live[key] = obj
+		case apierrors.IsNotFound(err):
+			absent[key] = true
+		default:
+			unread[key] = err
 		}
-		live[infoKey(info)] = obj
 	}
-	return live, absent
+	return live, absent, unread
+}
+
+// readLiveReporting is readLive for the reads whose `absent` decides a merge strip: an object that could not be
+// read counts as absent there, which keeps it as rendered, and logf (slog.Debug when nil) says so. Whoever
+// writes it afterwards has to look at unread, or reads it again as kubeRecorder.Update does.
+func readLiveReporting(target kube.ResourceList, logf debugLog) (live map[string]runtime.Object, absent map[string]bool, unread map[string]error) {
+	live, absent, unread = readLive(target)
+	for _, key := range slices.Sorted(maps.Keys(unread)) {
+		absent[key] = true
+		reportReadFailure(logf, key, unread[key])
+	}
+	return live, absent, unread
+}
+
+// unreadError is one error for all of unread, in a stable order; nil when it is empty.
+func unreadError(unread map[string]error) error {
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(unread)) {
+		errs = append(errs, fmt.Errorf("reading %s before writing it: %w", key, unread[key]))
+	}
+	return errors.Join(errs...)
 }
 
 // writeObserver collects the writes of every attempt of one operation (retryOnStaleMapping may run
@@ -250,7 +256,7 @@ func (o *writeObserver) result(rel *helmconfig.Release, contentKeys content.Keys
 	}
 	objs, complete, notAttempted := operationVerdicts(writes, contentKeys, getLive)
 	if manifest != nil {
-		objs = append(objs, keptByUninstall(manifest, writes)...)
+		objs = append(objs, keptByUninstall(manifest, writes, getLive)...)
 		sort.SliceStable(objs, func(i, j int) bool { return verdictKey(objs[i]) < verdictKey(objs[j]) })
 	}
 	return &helmconfig.OperationResult{

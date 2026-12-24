@@ -10,6 +10,9 @@ import (
 // schema does not declare (decision D3: the condition reason names the field). Its Reason is
 // ReasonFieldValidationFailed. Err is the original error, still reachable with errors.Is and As.
 type FieldValidationError struct {
+	// Object is the object whose fields were refused, as "<apiVersion>/<kind>/<namespace>/<name>"; empty when
+	// the error comes from a write, whose text names it.
+	Object string
 	// Fields are the offending field paths as the apiserver names them, e.g. ".spec.bogusField".
 	Fields []string
 	Err    error

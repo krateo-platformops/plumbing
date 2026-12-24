@@ -138,6 +138,12 @@ type pass struct {
 	reqs []recordedReq
 }
 
+func (e *skipEnv) reconcile(rel string) pass {
+	e.rec.start()
+	res, err := e.hc.Reconcile(context.Background(), rel, e.url, &helmconfig.UpgradeConfig{MaxHistory: 3})
+	return pass{res, err, e.rec.stop()}
+}
+
 // count is how many requests of method went to exactly path.
 func (p pass) count(method, path string) int {
 	n := 0
@@ -147,6 +153,15 @@ func (p pass) count(method, path string) int {
 		}
 	}
 	return n
+}
+
+func (p pass) writes() (out []string) {
+	for _, r := range p.reqs {
+		if !isReadMethod(r.method) {
+			out = append(out, r.method+" "+r.path)
+		}
+	}
+	return out
 }
 
 // overhead is every GET that is not a read of one of the release's objects (own: their paths), with
@@ -176,6 +191,47 @@ func (e *skipEnv) objs(rel string, suffixes ...string) []string {
 		out = append(out, rel+s)
 	}
 	return out
+}
+
+// The steady state: one GET per object, and no write.
+func TestEnvtest_SkipUndrifted_SteadyStateReadsEachObjectOnce(t *testing.T) {
+	e := newSkipEnv(t)
+	rel := "steady"
+	e.install(t, rel)
+	names := e.objs(rel, "-dep", "-cm", "-w", "-extra")
+	e.reconcile(rel) // the first pass after an install can still settle server-owned fields
+
+	p := e.reconcile(rel)
+	if p.err != nil || p.res == nil {
+		t.Fatalf("reconcile: %v", p.err)
+	}
+	total := 0
+	for _, n := range names {
+		got := p.count(http.MethodGet, e.objectPath(n))
+		t.Logf("GET %-40s %d", e.objectPath(n), got)
+		if got != 1 {
+			t.Errorf("GET of %s = %d, want exactly 1", n, got)
+		}
+		total += got
+	}
+	if w := p.writes(); len(w) > 0 {
+		t.Errorf("a steady-state pass wrote: %v", w)
+	}
+	t.Logf("object GETs: %d (%d objects); PATCH: %d", total, len(names), 0)
+	own := map[string]bool{}
+	for _, n := range names {
+		own[e.objectPath(n)] = true
+	}
+	t.Logf("fixed overhead (named): %v", sortedKeys(p.overhead(rel, own)))
+
+	// ReconcileResult keeps its meaning at steady state.
+	r := p.res
+	if r.Changed || r.AppliedPartially || r.Created+r.Deleted+r.PatchedUpdated != 0 || len(r.ChangedObjects) != 0 || len(r.Objects) != 0 || !r.ObjectsComplete {
+		t.Errorf("steady-state result changed meaning: %+v", r)
+	}
+	if r.ObjectsNotAttempted != 0 {
+		t.Errorf("ObjectsNotAttempted = %d, want 0 (a skipped object is unchanged, not unattempted)", r.ObjectsNotAttempted)
+	}
 }
 
 // switchOn creates the release's switch ConfigMap (see skipChart): the next render drops cm.data.keep
@@ -210,6 +266,32 @@ func (e *skipEnv) widget(t *testing.T, name string) *unstructured.Unstructured {
 	return w
 }
 
+// patched is the objects the pass's MERGE sent a PATCH to: the requests before the first write to
+// release storage. Step 7's real upgrade, which runs when the merge changed something, writes the
+// revision and re-stamps the *.krateo.io children, as it always has; it is not the merge.
+//
+// A creation is a PATCH too: Helm 4 creates with a server-side apply.
+func patched(p pass) []string {
+	var out []string
+	for _, r := range repairOf(p.reqs) {
+		if r.dryRun == "" && r.method == http.MethodPatch {
+			out = append(out, r.path)
+		}
+	}
+	return out
+}
+
+// repairOf is what a pass sent before its first write to release storage. The upgrade that follows a repair
+// applies every object of the release again; the server stores nothing where nothing differs.
+func repairOf(reqs []recordedReq) []recordedReq {
+	for i, r := range reqs {
+		if !isReadMethod(r.method) && strings.Contains(r.path, "/secrets") {
+			return reqs[:i]
+		}
+	}
+	return reqs
+}
+
 func assertNames(t *testing.T, what string, res *helmconfig.ReconcileResult, want ...string) {
 	t.Helper()
 	var got []string
@@ -221,6 +303,141 @@ func assertNames(t *testing.T, what string, res *helmconfig.ReconcileResult, wan
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("%s: ChangedObjects = %v, want %v", what, got, want)
 	}
+}
+
+// Drift is healed in the same pass, and only the drifted object is written.
+func TestEnvtest_SkipUndrifted_DriftHealedInTheSamePass(t *testing.T) {
+	e := newSkipEnv(t)
+	ctx := context.Background()
+
+	t.Run("built-in field", func(t *testing.T) {
+		rel := "dep"
+		e.install(t, rel)
+		e.reconcile(rel)
+		d, err := e.cs.AppsV1().Deployments("default").Get(ctx, rel+"-dep", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Spec.Replicas = ptrTo(int32(3))
+		if _, err := e.cs.AppsV1().Deployments("default").Update(ctx, d, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		p := e.reconcile(rel)
+		if p.err != nil {
+			t.Fatal(p.err)
+		}
+		d, _ = e.cs.AppsV1().Deployments("default").Get(ctx, rel+"-dep", metav1.GetOptions{})
+		if *d.Spec.Replicas != 1 {
+			t.Errorf("replicas = %d, want healed to 1", *d.Spec.Replicas)
+		}
+		assertNames(t, "deployment", p.res, "apps/v1/Deployment/default/"+rel+"-dep")
+		if got := patched(p); len(got) != 1 || got[0] != e.objectPath(rel+"-dep") {
+			t.Errorf("PATCHed %v, want only the Deployment", got)
+		}
+	})
+
+	t.Run("CR field", func(t *testing.T) {
+		rel := "cr"
+		e.install(t, rel)
+		e.reconcile(rel)
+		w := e.widget(t, rel+"-w")
+		_ = unstructured.SetNestedField(w.Object, "edited", "spec", "size")
+		if _, err := e.dyn.Resource(widgetGVR).Namespace("default").Update(ctx, w, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		p := e.reconcile(rel)
+		if p.err != nil {
+			t.Fatal(p.err)
+		}
+		if v, _, _ := unstructured.NestedString(e.widget(t, rel+"-w").Object, "spec", "size"); v != "s" {
+			t.Errorf("spec.size = %q, want healed to s", v)
+		}
+		assertNames(t, "CR", p.res, "skip.krateo.io/v1/Widget/default/"+rel+"-w")
+		if got := patched(p); len(got) != 1 || got[0] != e.objectPath(rel+"-w") {
+			t.Errorf("PATCHed %v, want only the CR", got)
+		}
+	})
+
+	t.Run("deleted child", func(t *testing.T) {
+		rel := "del"
+		e.install(t, rel)
+		e.reconcile(rel)
+		if err := e.cs.CoreV1().ConfigMaps("default").Delete(ctx, rel+"-cm", metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		p := e.reconcile(rel)
+		if p.err != nil {
+			t.Fatal(p.err)
+		}
+		if e.cm(t, rel+"-cm") == nil {
+			t.Fatal("the deleted child was not re-created")
+		}
+		if p.res.Created != 1 {
+			t.Errorf("Created = %d, want 1", p.res.Created)
+		}
+		if got := patched(p); len(got) != 1 || got[0] != e.objectPath(rel+"-cm") {
+			t.Errorf("PATCHed %v, want only the ConfigMap, created again", got)
+		}
+	})
+
+	t.Run("only a deletion", func(t *testing.T) {
+		rel := "onlydel"
+		e.install(t, rel)
+		e.reconcile(rel)
+		e.switchOn(t, rel+"-sw2")
+		p := e.reconcile(rel)
+		if p.err != nil {
+			t.Fatal(p.err)
+		}
+		if e.cm(t, rel+"-extra") != nil {
+			t.Errorf("the child the chart dropped is still live: the merge was not asked to delete it")
+		}
+		for _, n := range []string{"-dep", "-cm", "-w"} {
+			if !e.objectExists(t, rel+n) {
+				t.Errorf("%s%s was deleted", rel, n)
+			}
+		}
+		if p.res.Deleted != 1 || p.res.PatchedUpdated != 0 {
+			t.Errorf("Deleted/PatchedUpdated = %d/%d, want 1/0", p.res.Deleted, p.res.PatchedUpdated)
+		}
+		if got := patched(p); len(got) != 0 {
+			t.Errorf("PATCHed %v, want nothing", got)
+		}
+	})
+
+	t.Run("field the chart dropped, still live", func(t *testing.T) {
+		rel := "drop"
+		e.install(t, rel)
+		e.reconcile(rel)
+		if e.cm(t, rel+"-cm").Data["keep"] != "me" {
+			t.Fatal("control: the install must have written cm.data.keep")
+		}
+		e.switchOn(t, rel+"-sw")
+		e.switchOn(t, rel+"-sw2")
+		p := e.reconcile(rel)
+		if p.err != nil {
+			t.Fatal(p.err)
+		}
+		if _, still := e.cm(t, rel+"-cm").Data["keep"]; still {
+			t.Errorf("cm.data.keep is still live, the chart dropped it")
+		}
+		// The same render dropped the child "extra" altogether: a deletion, alongside the objects the
+		// merge was not handed. None of those may be deleted for having left the merge.
+		if e.cm(t, rel+"-extra") != nil {
+			t.Errorf("the dropped child is still live")
+		}
+		for _, n := range []string{"-dep", "-w"} {
+			if !e.objectExists(t, rel+n) {
+				t.Errorf("%s%s was deleted: an object left out of the merge must leave both of its lists", rel, n)
+			}
+		}
+		if p.res.Deleted != 1 {
+			t.Errorf("Deleted = %d, want 1", p.res.Deleted)
+		}
+		if got := patched(p); len(got) != 1 || got[0] != e.objectPath(rel+"-cm") {
+			t.Errorf("PATCHed %v, want only the ConfigMap that lost a field", got)
+		}
+	})
 }
 
 func (e *skipEnv) objectExists(t *testing.T, name string) bool {
@@ -239,4 +456,80 @@ func (e *skipEnv) objectExists(t *testing.T, name string) bool {
 		t.Fatal(err)
 	}
 	return err == nil
+}
+
+// A child whose only live difference from the render is its trace stamps is not written.
+func TestEnvtest_SkipUndrifted_TraceStampsAreNotDrift(t *testing.T) {
+	e := newSkipEnv(t)
+	ctx := context.Background()
+	rel := "trace"
+	e.install(t, rel)
+	e.reconcile(rel)
+
+	w := e.widget(t, rel+"-w")
+	ann := w.GetAnnotations()
+	ann["krateo.io/traceparent"] = "00-11111111111111111111111111111111-2222222222222222-01"
+	ann["krateo.io/tracestate"] = "vendor=other"
+	w.SetAnnotations(ann)
+	if _, err := e.dyn.Resource(widgetGVR).Namespace("default").Update(ctx, w, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p := e.reconcile(rel)
+	if p.err != nil {
+		t.Fatal(p.err)
+	}
+	if wr := p.writes(); len(wr) > 0 {
+		t.Errorf("a child whose only difference is its trace stamps was written: %v", wr)
+	}
+	if p.res.Changed || len(p.res.ChangedObjects) != 0 || len(p.res.Objects) != 0 {
+		t.Errorf("result = %+v, want unchanged", p.res)
+	}
+	if got := e.widget(t, rel+"-w").GetAnnotations()["krateo.io/traceparent"]; got != "00-11111111111111111111111111111111-2222222222222222-01" {
+		t.Errorf("the live traceparent was replaced: %q", got)
+	}
+	if n := p.count(http.MethodGet, e.objectPath(rel+"-w")); n != 1 {
+		t.Errorf("GETs of the CR = %d, want 1 (it was skipped)", n)
+	}
+}
+
+// An adoption (a live child the stored manifest lacks, step 4.7) that already is as rendered costs no write and
+// is not deleted.
+func TestEnvtest_SkipUndrifted_AdoptionOfAnUndriftedChild(t *testing.T) {
+	e := newSkipEnv(t)
+	rel := "adopt"
+	e.install(t, rel)
+	e.reconcile(rel)
+
+	last, err := lastRelease(e.st, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, doc := range strings.Split(last.Manifest, "---\n") {
+		if !strings.Contains(doc, "name: "+rel+"-cm\n") {
+			kept = append(kept, doc)
+		}
+	}
+	if len(kept) == strings.Count(last.Manifest, "---\n")+1 {
+		t.Fatal("control: the ConfigMap's document was not found in the stored manifest")
+	}
+	last.Manifest = strings.Join(kept, "---\n")
+	if err := e.st.Update(last); err != nil {
+		t.Fatal(err)
+	}
+
+	p := e.reconcile(rel)
+	if p.err != nil {
+		t.Fatal(p.err)
+	}
+	t.Logf("GETs: cm=%d dep=%d", p.count(http.MethodGet, e.objectPath(rel+"-cm")), p.count(http.MethodGet, e.objectPath(rel+"-dep")))
+	if got := p.count(http.MethodGet, e.objectPath(rel+"-dep")); got != 1 {
+		t.Errorf("the Deployment was read %d times, want 1 (undrifted, skipped)", got)
+	}
+	if wr := p.writes(); len(wr) > 0 {
+		t.Errorf("adopting an undrifted child wrote: %v", wr)
+	}
+	if p.res.Deleted != 0 || e.cm(t, rel+"-cm") == nil {
+		t.Errorf("the adopted child was deleted: %+v", p.res)
+	}
 }

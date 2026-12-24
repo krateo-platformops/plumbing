@@ -55,10 +55,16 @@ func (c *Client) waitOptions(ctx context.Context) []kube.WaitOption {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return []kube.WaitOption{
+	opts := []kube.WaitOption{
 		kube.WithWaitContext(ctx),
 		kube.WithKStatusReaders(c.krateoReader()),
 	}
+	if c.readyWait != nil {
+		ready, cancel := context.WithCancelCause(ctx)
+		context.AfterFunc(c.readyWait, func() { cancel(context.Cause(c.readyWait)) })
+		opts = append(opts, kube.WithWaitMethodContext(ready), kube.WithWaitWithJobsMethodContext(ready))
+	}
+	return opts
 }
 
 // WithKrateoGroups names API groups, besides every group ending in krateo.io, whose kinds the status

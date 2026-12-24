@@ -1,8 +1,6 @@
 package engine
 
-import (
-	"testing"
-)
+import "testing"
 
 func TestRESTClientGetterUsesProvidedNamespace(t *testing.T) {
 	getter := NewRESTClientGetterWithCachedClients("demo-namespace", nil, nil, nil)
