@@ -78,7 +78,8 @@ func WithDiscoveryCache() Option {
 // WithReadyWaitContext ends the wait for ready objects of an install, upgrade or rollback when ctx ends:
 // for a caller that learns that the wait is pointless, because its object has changed or is being deleted.
 // Nothing else is cut short, neither the apply before it nor hooks nor the wait for deleted objects, and the
-// release is recorded as failed, as after a timeout.
+// release is recorded as failed, as after a timeout. One context per operation: what listens to ctx is released
+// only when ctx ends.
 func WithReadyWaitContext(ctx context.Context) Option {
 	return func(c *Client) { c.readyWait = ctx }
 }

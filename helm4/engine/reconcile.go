@@ -14,6 +14,7 @@ import (
 	"helm.sh/helm/v4/pkg/kube"
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -177,8 +178,10 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 
 	// 4. GET each target object's live state (for the change-detection diff in step 5) and
 	//    capture its current trace-context annotations (for the copy in step 4.5).
-	//    Missing (IsNotFound) => absent, will be created by the merge.
+	//    Missing (IsNotFound) => absent, will be created by the merge. Not readable => heal leaves the
+	//    object alone and reports the error; until then it counts as absent, so nothing is stripped from it.
 	absent := make(map[string]bool, len(target))
+	unread := map[string]error{}
 	liveTrace := make(map[string]map[string]string, len(target))
 	liveObj := make(map[string]runtime.Object, len(target))
 	for _, info := range target {
@@ -186,9 +189,10 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 		helper := resource.NewHelper(info.Client, info.Mapping)
 		live, gerr := helper.Get(info.Namespace, info.Name)
 		if gerr != nil {
-			// Treat any get failure (typically NotFound) as absent; the merge will
-			// create it and surface a real error if the create fails.
 			absent[key] = true
+			if !apierrors.IsNotFound(gerr) {
+				unread[key] = gerr
+			}
 			reportReadFailure(c.debugLog, key, gerr)
 			continue
 		}
@@ -468,7 +472,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	if err := c.takeOver(current, target, liveObj); err != nil {
 		return nil, fmt.Errorf("reconcile: %w", err)
 	}
-	res, err := c.heal(kc, releaseName, stored.Namespace, current, target, liveObj, absent)
+	res, err := c.heal(kc, releaseName, stored.Namespace, current, target, liveObj, absent, unread)
 
 	// 5b. A PARTIAL apply keeps its result (#276).
 	//

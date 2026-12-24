@@ -130,7 +130,7 @@ func (r *failedRetry) Run(rendered *bytes.Buffer) (*bytes.Buffer, error) {
 			targetJobs = append(targetJobs, info)
 		}
 	}
-	live, _ := readLive(targetJobs)
+	live, _, _ := readLive(targetJobs)
 	if changed := classifyStoredJobs(current, targetJobs, live).templateChanged; len(changed) > 0 {
 		return rendered, fmt.Errorf("%w: %s", helmconfig.ErrJobTemplateChanged, strings.Join(changed, ", "))
 	}
@@ -190,7 +190,7 @@ func (r *failedRetry) apply(target kube.ResourceList) (*kube.Result, error) {
 
 	// As Reconcile's 4.7: a live target the baseline does not name is adopted as if the render had been
 	// applied, so helm patches it instead of failing on a missing original.
-	_, absent := readLiveReporting(target, r.logf, true)
+	_, absent, _ := readLiveReporting(target, r.logf)
 	for _, info := range target {
 		if absent[infoKey(info)] || current.Get(info) != nil {
 			continue

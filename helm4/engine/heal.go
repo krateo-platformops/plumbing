@@ -23,7 +23,7 @@ import (
 // As helm's own update does: an error on one object does not stop the others, the result says what was
 // done, and nothing is deleted when something could not be applied. An object that was sent is in
 // res.Created or res.Updated whatever came back; writeConfirmed tells the two apart.
-func (c *client) heal(kc kube.Interface, releaseName, namespace string, current, target kube.ResourceList, live map[string]runtime.Object, absent map[string]bool) (*kube.Result, error) {
+func (c *client) heal(kc kube.Interface, releaseName, namespace string, current, target kube.ResourceList, live map[string]runtime.Object, absent map[string]bool, unread map[string]error) (*kube.Result, error) {
 	// Helm's label and annotations, over whatever the chart says: Helm deletes only what carries them. Before
 	// the comparison, so an object that has lost them is not taken for applied.
 	stamp := helm4.StampOwnership(releaseName, namespace)
@@ -36,6 +36,8 @@ func (c *client) heal(kc kube.Interface, releaseName, namespace string, current,
 	for _, info := range target {
 		key := infoKey(info)
 		switch {
+		case unread[key] != nil:
+			// Neither there nor missing. Not sent: see kubeRecorder.Update.
 		case absent[key]:
 			missing = append(missing, info)
 		case certainlyApplied(current.Get(info), info, live[key]) || c.remembered().still(info.Object, live[key]):
@@ -46,6 +48,9 @@ func (c *client) heal(kc kube.Interface, releaseName, namespace string, current,
 	}
 
 	var errs []error
+	if err := unreadError(unread); err != nil {
+		errs = append(errs, err)
+	}
 	if len(missing) > 0 {
 		r, err := kc.Update(nil, missing)
 		if r != nil {

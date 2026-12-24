@@ -52,7 +52,7 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 		return heal, nil, true
 	}
 
-	liveObj, absent := readLiveReporting(target, c.debugLog, true)
+	liveObj, absent, unread := readLiveReporting(target, c.debugLog)
 	// As Reconcile's 4.5 and 4.6: the trace-context stamps a child carries are not drift, and a
 	// Secret's stringData is stored as data. Without these, every pass of a release that keeps
 	// failing would patch them again.
@@ -83,7 +83,7 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 	owned := ownedFieldMasks(current, target)
 	// Nothing to take over here (takeover.go): the record is both sides, so nothing is dropped.
-	res, err := c.heal(kc, releaseName, stored.Namespace, current, target, liveObj, absent)
+	res, err := c.heal(kc, releaseName, stored.Namespace, current, target, liveObj, absent, unread)
 	applyErr, abort := classifyApply(res, err)
 	if abort {
 		heal.Err = fmt.Errorf("healing against revision %d: %w", last.Version, applyErr)

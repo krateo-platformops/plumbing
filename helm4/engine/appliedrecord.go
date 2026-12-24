@@ -273,7 +273,7 @@ func (r *upgradeRecord) fromBaseline(target kube.ResourceList) (kube.ResourceLis
 		}
 		current = append(current, info)
 	}
-	_, absent := readLiveReporting(target, r.logf, true)
+	_, absent, _ := readLiveReporting(target, r.logf)
 	for _, info := range target {
 		if absent[infoKey(info)] || current.Get(info) != nil {
 			continue

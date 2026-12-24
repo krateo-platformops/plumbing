@@ -53,7 +53,7 @@ helm4-check: ## Build, vet and test the nested module helm4/ (unit tests, race d
 # none to skip, so the step cannot report `ok` for a run in which they did not execute. Change it with
 # the tests. (The previous recipe wrote `KUBEBUILDER_ASSETS=... go vet && go test`: the variable
 # prefix applied to go vet ONLY, so go test ran without it and every test skipped.)
-HELM4_ENVTEST_COUNT ?= 88
+HELM4_ENVTEST_COUNT ?= 90
 
 .PHONY: helm4-envtest
 helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fail-closed.
@@ -64,6 +64,20 @@ helm4-envtest: setup-envtest ## Run helm4/'s real-apiserver (envtest) tests, fai
 	fi; \
 	(cd helm4 && go run ../hack/check-envtest-gating.go && go vet -tags envtest ./...); \
 	KUBEBUILDER_ASSETS="$$assets" EXPECTED_ENVTEST=$(HELM4_ENVTEST_COUNT) helm4/hack/run-envtest.sh
+
+# helm4/takeover is a module of its own (Helm 3 and Helm 4 in one test, never tagged), so the target above doesn't
+# reach it. The same rules: exactly this many tests have to pass, and none may skip.
+HELM4_TAKEOVER_ENVTEST_COUNT ?= 3
+
+.PHONY: helm4-takeover-envtest
+helm4-takeover-envtest: setup-envtest ## Run helm4/takeover's real-apiserver (envtest) tests, fail-closed.
+	@set -euo pipefail; \
+	assets="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	if [ -z "$$assets" ] || [ ! -d "$$assets" ]; then \
+		echo "setup-envtest returned no usable assets directory ('$$assets'): refusing to run tests that would skip" >&2; exit 1; \
+	fi; \
+	(cd helm4/takeover && go vet -tags envtest ./...); \
+	KUBEBUILDER_ASSETS="$$assets" EXPECTED_ENVTEST=$(HELM4_TAKEOVER_ENVTEST_COUNT) helm4/hack/run-envtest.sh takeover
 
 .PHONY: helm4-integration
 helm4-integration: ## Run helm4/'s integration tests (real kind cluster, needs Docker).

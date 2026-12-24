@@ -11,7 +11,7 @@
 #   - the number of TestEnvtest* functions declared in the sources differs from EXPECTED_ENVTEST.
 # The test output is printed in full (go test -json, rendered), so the CI log shows each test running.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../${1:-.}" # another module below helm4/, e.g. takeover
 : "${EXPECTED_ENVTEST:?set EXPECTED_ENVTEST to the number of TestEnvtest* tests}"
 if [ -z "${KUBEBUILDER_ASSETS:-}" ] || [ ! -d "$KUBEBUILDER_ASSETS" ]; then
   echo "::error::KUBEBUILDER_ASSETS='${KUBEBUILDER_ASSETS:-}' is empty or not a directory; refusing to run envtest tests that would skip" >&2
