@@ -72,8 +72,10 @@ type kubeRecorder struct {
 	awaitChildDeletes bool
 	// takeOver is client.takeOver.
 	takeOver func(original, target kube.ResourceList, live map[string]runtime.Object) error
-	mu       sync.Mutex
-	writes   []kubeWrite
+	// restamp is client.restampAll.
+	restamp func(target kube.ResourceList, live map[string]runtime.Object) error
+	mu      sync.Mutex
+	writes  []kubeWrite
 }
 
 func newKubeRecorder(inner fullKube) *kubeRecorder { return &kubeRecorder{fullKube: inner} }
@@ -114,6 +116,11 @@ func (r *kubeRecorder) Update(original, target kube.ResourceList, options ...kub
 	}
 	if r.takeOver != nil {
 		if err := r.takeOver(original, target, live); err != nil {
+			return &kube.Result{}, err // nothing of the release was written
+		}
+	}
+	if r.restamp != nil {
+		if err := r.restamp(target, live); err != nil {
 			return &kube.Result{}, err // nothing of the release was written
 		}
 	}
@@ -241,7 +248,7 @@ func (o *writeObserver) attach(c *client, ac *action.Configuration) *kubeRecorde
 		return &kubeRecorder{} // a recorder nobody writes to, so the caller needs no nil check
 	}
 	r := newKubeRecorder(inner)
-	r.takeOver = c.takeOver
+	r.takeOver, r.restamp = c.takeOver, c.restampAll
 	ac.KubeClient = r
 	o.recs = append(o.recs, r)
 	return r
