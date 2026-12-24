@@ -15,8 +15,8 @@ import (
 // The ownership metadata Helm stamps on every child it applies (helm.sh/helm/v4 pkg/action/validate.go).
 // Helm adds it at apply time and it is NOT in the rendered manifest, so an apply built from the
 // manifest alone omits it, and under server-side apply an omitted field the manager owns is REMOVED.
-// Before the takeover the old `controller` manager still co-owned these and hid the loss; after it
-// converts that manager the loss is real (core-provider#734, P0.5 finding 3).
+// On a release Helm 3 wrote, its manager still co-owns these and hides the loss (core-provider#734, P0.5
+// finding 3).
 const (
 	managedByLabel         = "app.kubernetes.io/managed-by"
 	managedByHelm          = "Helm"
