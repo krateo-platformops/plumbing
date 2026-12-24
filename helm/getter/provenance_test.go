@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp" // the one helm's provenance package uses
 	"github.com/krateo-platformops/plumbing/helm/getter/cache"
 	"github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"golang.org/x/crypto/openpgp" //nolint:staticcheck // helm's provenance package uses this one
 	"helm.sh/helm/v3/pkg/provenance"
 )
 

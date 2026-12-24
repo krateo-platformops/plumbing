@@ -2,7 +2,7 @@ module github.com/krateo-platformops/plumbing/helm4
 
 go 1.26.0
 
-toolchain go1.26.10
+toolchain go1.26.12
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1

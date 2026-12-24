@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-24 — dependencies: golang.org/x/net v0.64.0, toolchain go1.26.12**:
+  Security updates: GO-2026-7051 and GO-2026-7052 are fixed in `golang.org/x/net` v0.64.0 and in the standard library of Go 1.26.12 and 1.27.5. The `toolchain` line only decides what this repository is built and scanned with; a consumer gets the standard library of its own toolchain, so it checks its own `go.mod` and builder image. No code change. The provenance test signs with `github.com/ProtonMail/go-crypto`, as Helm does since 3.22, since `golang.org/x/crypto` v0.60 no longer carries `openpgp`.
+
 - **2026-12-24 — crdgen: an authored CEL rule on a node without a type is never lost silently**:
   A CRD can't hold an `x-kubernetes-validations` rule on a node without a `type`: the apiserver builds no CEL type for it and refuses the rule. crdgen left such a rule out without a warning, and beside an `allOf` or a union of divergent shapes it kept the rule and the generation failed with an internal error (plumbing#316). Now the rule is dropped with one `ConstraintDropped` warning naming the node and the rule (so `Options.Strict` refuses the schema), in all three cases, for spec and status. BEHAVIOUR: the root of the spec or status always becomes an object, so a rule on a root without a `type` is now carried; if it doesn't compile there, the generation fails, as it does for a root with `type: object`. Giving the node a type is what makes the rule enforced. Tests in `crdgen/untyped_cel_test.go`.
 
