@@ -73,7 +73,7 @@ type kubeRecorder struct {
 	// takeOver is client.takeOver.
 	takeOver func(original, target kube.ResourceList, live map[string]runtime.Object) error
 	// restamp is client.restampAll.
-	restamp func(target kube.ResourceList, live map[string]runtime.Object) error
+	restamp func(target kube.ResourceList, live map[string]runtime.Object) (func(error) error, error)
 	mu      sync.Mutex
 	writes  []kubeWrite
 }
@@ -119,13 +119,16 @@ func (r *kubeRecorder) Update(original, target kube.ResourceList, options ...kub
 			return &kube.Result{}, err // nothing of the release was written
 		}
 	}
+	explain := func(err error) error { return err }
 	if r.restamp != nil {
-		if err := r.restamp(target, live); err != nil {
+		var err error
+		if explain, err = r.restamp(target, live); err != nil {
 			return &kube.Result{}, err // nothing of the release was written
 		}
 	}
 	owned := ownedFieldMasks(original, target)
 	res, err := r.fullKube.Update(original, target, options...)
+	err = explain(err)
 	r.record(kubeWrite{op: opUpdate, hook: allHooks(target), original: original, target: target, live: live, absent: absent, owned: owned, result: res, err: err})
 	return res, err
 }

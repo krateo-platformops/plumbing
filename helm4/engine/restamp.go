@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"helm.sh/helm/v4/pkg/kube"
@@ -41,35 +44,56 @@ import (
 // staleVersion reports whether an entry of kind at version has to be moved.
 type staleVersion func(kind schema.GroupVersionResource, version string) bool
 
-// versionsOfKinds answers it from the CRDs, each read once, and only for a kind that has an entry at another
-// version. A kind without a CRD, and one whose CRD can't be read, has none: the write will tell.
-func (c *client) versionsOfKinds() staleVersion {
-	read := map[schema.GroupResource]*apixv1.CustomResourceDefinition{}
-	return func(kind schema.GroupVersionResource, version string) bool {
-		crd, known := read[kind.GroupResource()]
-		if !known {
-			var err error
-			if crd, err = c.readCRD(kind.GroupResource()); err != nil {
-				crd = nil
-				if !apierrors.IsNotFound(err) {
-					c.debugLog("the versions of %s could not be read: %v", kind.GroupResource(), err)
-				}
-			}
-			read[kind.GroupResource()] = crd
-		}
-		if crd == nil {
-			return false
-		}
-		if conv := crd.Spec.Conversion; conv == nil || conv.Strategy != apixv1.WebhookConverter {
-			return true
-		}
-		for _, v := range crd.Spec.Versions {
-			if v.Name == version {
-				return false
+// kindVersions answers it from the CRDs, each read once per operation, and only for a kind that has an entry at
+// another version.
+type kindVersions struct {
+	c      *client
+	crds   map[schema.GroupResource]*apixv1.CustomResourceDefinition
+	unread map[schema.GroupResource]error
+}
+
+func (c *client) versionsOfKinds() *kindVersions {
+	return &kindVersions{c: c, crds: map[schema.GroupResource]*apixv1.CustomResourceDefinition{}, unread: map[schema.GroupResource]error{}}
+}
+
+// stale is a staleVersion. A kind without a CRD has no stale entry, and neither has one whose CRD can't be read:
+// it may be a built-in kind, where nothing has to move. explain says so if the write then fails.
+func (v *kindVersions) stale(kind schema.GroupVersionResource, version string) bool {
+	gr := kind.GroupResource()
+	crd, known := v.crds[gr]
+	if !known {
+		var err error
+		if crd, err = v.c.readCRD(gr); err != nil {
+			crd = nil
+			if !apierrors.IsNotFound(err) {
+				v.unread[gr] = err
 			}
 		}
+		v.crds[gr] = crd
+	}
+	if crd == nil {
+		return false
+	}
+	if conv := crd.Spec.Conversion; conv == nil || conv.Strategy != apixv1.WebhookConverter {
 		return true
 	}
+	for _, s := range crd.Spec.Versions {
+		if s.Name == version {
+			return false
+		}
+	}
+	return true
+}
+
+// explain adds to a failed write which CRDs could not be read.
+func (v *kindVersions) explain(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, gr := range slices.SortedFunc(maps.Keys(v.unread), func(a, b schema.GroupResource) int { return strings.Compare(a.String(), b.String()) }) {
+		err = fmt.Errorf("%w (the managed fields of %s name an older version and were left as they are, because its CRD could not be read: %v)", err, gr, v.unread[gr])
+	}
+	return err
 }
 
 func (c *client) readCRD(gr schema.GroupResource) (*apixv1.CustomResourceDefinition, error) {
@@ -87,50 +111,103 @@ func (c *client) readCRD(gr schema.GroupResource) (*apixv1.CustomResourceDefinit
 
 const readCRDTimeout = 30 * time.Second
 
-// restampAll does it for every live object of target, and brings live up to date.
-func (c *client) restampAll(target kube.ResourceList, live map[string]runtime.Object) error {
-	stale := c.versionsOfKinds()
+// moveEntries stores what entries makes of live's managedFields and returns the object as it is afterwards. Its
+// controller may write its status in between: then the object is read again and entries asked again.
+func (c *client) moveEntries(info *resource.Info, live runtime.Object, entries func(runtime.Object) ([]metav1.ManagedFieldsEntry, error)) (runtime.Object, error) {
+	for tries := 1; ; tries++ {
+		moved, err := entries(live)
+		if err != nil || moved == nil {
+			return live, err
+		}
+		stored, err := c.h4.SetManagedFields(info, live, moved)
+		if err == nil {
+			return stored, nil
+		}
+		if !apierrors.IsConflict(err) || tries == moveEntriesTries {
+			return live, err
+		}
+		if live, err = resource.NewHelper(info.Client, info.Mapping).Get(info.Namespace, info.Name); err != nil {
+			return nil, fmt.Errorf("reading %s again after a conflict: %w", infoKey(info), err)
+		}
+	}
+}
+
+const moveEntriesTries = 5
+
+// restampAll does it for every live object of target, and brings live up to date. The function it returns
+// explains a write that fails afterwards.
+func (c *client) restampAll(target kube.ResourceList, live map[string]runtime.Object) (func(error) error, error) {
+	versions := c.versionsOfKinds()
 	var errs []error
 	for _, info := range target {
 		key := infoKey(info)
-		entries, err := restamped(live[key], info.Mapping.Resource, stale)
-		if err == nil && entries != nil {
-			live[key], err = c.h4.SetManagedFields(info, live[key], entries)
+		if live[key] == nil {
+			continue
 		}
+		obj, err := c.moveEntries(info, live[key], func(obj runtime.Object) ([]metav1.ManagedFieldsEntry, error) {
+			return restamped(obj, info.Mapping.Resource, versions.stale)
+		})
 		if err != nil {
 			errs = append(errs, err)
+			continue
 		}
+		live[key] = obj
 	}
-	return errors.Join(errs...)
+	return versions.explain, errors.Join(errs...)
 }
 
-// applyExisting is helm4's ApplyExisting for an object that may have to be restamped first.
-func (c *client) applyExisting(info *resource.Info, live runtime.Object, stale staleVersion) error {
-	entries, err := restamped(live, info.Mapping.Resource, stale)
+// applyExisting is helm4's ApplyExisting for an object that may have to be restamped first. stored is the object
+// in the release's manifest, nil when it has none.
+func (c *client) applyExisting(info *resource.Info, stored, live runtime.Object, versions *kindVersions) error {
+	if c.dryRun != nil {
+		entries, err := restamped(live, info.Mapping.Resource, versions.stale)
+		if err != nil {
+			return err
+		}
+		if entries != nil {
+			return c.patchExisting(info, stored)
+		}
+		return versions.explain(c.h4.ApplyExisting(info))
+	}
+	if _, err := c.moveEntries(info, live, func(obj runtime.Object) ([]metav1.ManagedFieldsEntry, error) {
+		return restamped(obj, info.Mapping.Resource, versions.stale)
+	}); err != nil {
+		return err
+	}
+	return versions.explain(c.h4.ApplyExisting(info))
+}
+
+// patchExisting asks with a merge patch what an apply would change. A dry run stores no entries, so the apply
+// itself would be refused. What the release has and the render doesn't is sent as null. The difference to an
+// apply: a field that somebody else owns too would stay.
+func (c *client) patchExisting(info *resource.Info, stored runtime.Object) error {
+	body, err := json.Marshal(withNulls(contentOf(stored), contentOf(info.Object)))
 	if err != nil {
 		return err
 	}
-	switch {
-	case entries == nil:
-	case c.dryRun != nil:
-		// A dry run stores no entries, so an apply would be refused. A merge patch says the same about the
-		// fields of the render.
-		body, err := json.Marshal(info.Object)
-		if err != nil {
-			return err
-		}
-		obj, err := resource.NewHelper(info.Client, info.Mapping).WithFieldManager(c.h4.FieldManager()).
-			Patch(info.Namespace, info.Name, types.MergePatchType, body, nil)
-		if err != nil {
-			return fmt.Errorf("patching %s: %w", infoKey(info), err)
-		}
-		return info.Refresh(obj, true)
-	default:
-		if _, err := c.h4.SetManagedFields(info, live, entries); err != nil {
-			return err
+	obj, err := resource.NewHelper(info.Client, info.Mapping).WithFieldManager(c.h4.FieldManager()).
+		Patch(info.Namespace, info.Name, types.MergePatchType, body, nil)
+	if err != nil {
+		return fmt.Errorf("patching %s: %w", infoKey(info), err)
+	}
+	return info.Refresh(obj, true)
+}
+
+// withNulls is rendered plus a null for every field that stored has and rendered doesn't.
+func withNulls(stored, rendered map[string]any) map[string]any {
+	out := maps.Clone(rendered)
+	for k, was := range stored {
+		is, has := rendered[k]
+		wasMap, ok1 := was.(map[string]any)
+		isMap, ok2 := is.(map[string]any)
+		switch {
+		case !has:
+			out[k] = nil
+		case ok1 && ok2:
+			out[k] = withNulls(wasMap, isMap)
 		}
 	}
-	return c.h4.ApplyExisting(info)
+	return out
 }
 
 // restamped is live's managedFields with every stale entry at kind's version; nil when there is none.

@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,5 +48,34 @@ func TestRestamped(t *testing.T) {
 	obj.SetManagedFields(want)
 	if got, err := restamped(obj, to, stale); got != nil || err != nil {
 		t.Errorf("nothing left to do: %+v, %v", got, err)
+	}
+}
+
+// What the release has and the render doesn't is null, at every level; a list goes as a whole.
+func TestWithNulls(t *testing.T) {
+	stored := map[string]any{"gone": "x", "map": map[string]any{"a": "1", "b": "2"}, "list": []any{"a", "b"}, "now": map[string]any{"a": "1"}}
+	rendered := map[string]any{"map": map[string]any{"a": "3"}, "list": []any{"a"}, "now": "text", "new": "y"}
+	want := map[string]any{"gone": nil, "map": map[string]any{"a": "3", "b": nil}, "list": []any{"a"}, "now": "text", "new": "y"}
+	if got := withNulls(stored, rendered); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := withNulls(nil, rendered); !reflect.DeepEqual(got, rendered) {
+		t.Errorf("without a stored object: %v", got)
+	}
+}
+
+// A failed write names the CRD that could not be read, and nothing else is added.
+func TestKindVersionsExplain(t *testing.T) {
+	v := (&client{}).versionsOfKinds()
+	failed := errors.New("no")
+	if got := v.explain(failed); got != failed {
+		t.Errorf("nothing unread: %v", got)
+	}
+	v.unread[schema.GroupResource{Group: "example.io", Resource: "cogs"}] = errors.New("forbidden")
+	if got := v.explain(failed); !errors.Is(got, failed) || !strings.Contains(got.Error(), "cogs.example.io") || !strings.Contains(got.Error(), "forbidden") {
+		t.Errorf("one unread: %v", got)
+	}
+	if got := v.explain(nil); got != nil {
+		t.Errorf("no failure: %v", got)
 	}
 }

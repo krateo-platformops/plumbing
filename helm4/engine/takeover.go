@@ -42,10 +42,9 @@ func (c *client) takeOver(original, target kube.ResourceList, live map[string]ru
 		if obj == nil || before == nil {
 			continue
 		}
-		entries, err := droppedToManager(obj, contentOf(before.Object), contentOf(info.Object), c.h4.FieldManager())
-		if err == nil && entries != nil {
-			obj, err = c.h4.SetManagedFields(info, obj, entries)
-		}
+		obj, err := c.moveEntries(info, obj, func(obj runtime.Object) ([]metav1.ManagedFieldsEntry, error) {
+			return droppedToManager(obj, contentOf(before.Object), contentOf(info.Object), c.h4.FieldManager())
+		})
 		if err != nil {
 			errs = append(errs, err)
 			continue

@@ -64,7 +64,11 @@ func (c *client) heal(kc kube.Interface, releaseName, namespace string, current,
 	for _, info := range present {
 		res.Updated = append(res.Updated, info)
 		render := info.Object
-		if err := c.applyExisting(info, live[infoKey(info)], versions); err != nil {
+		var stored runtime.Object
+		if before := current.Get(info); before != nil {
+			stored = before.Object
+		}
+		if err := c.applyExisting(info, stored, live[infoKey(info)], versions); err != nil {
 			errs = append(errs, err)
 			continue
 		}
