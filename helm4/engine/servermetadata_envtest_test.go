@@ -22,13 +22,13 @@ import (
 // real timestamp, so every pass PATCHed {"metadata":{"creationTimestamp":null}}, which the apiserver
 // ignores but every admission webhook runs for.
 
-// gwCRDPaths is the real vendored Gateway API chart (helm/v3/testdata/gateway-api-crds, copied unmodified
+// gwCRDPaths is the real vendored Gateway API chart (testdata/gateway-api-crds, copied unmodified
 // from the krateo-blueprints ingress-blueprint gateway-api-crds chart, values.schema.json left out).
 func gwChart(t *testing.T, mutate func(name, body string) string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	for _, f := range []string{"Chart.yaml", "values.yaml", "templates/crds.yaml", "files/standard-install.yaml"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "helm", "v3", "testdata", "gateway-api-crds", f))
+		b, err := os.ReadFile(filepath.Join("testdata", "gateway-api-crds", f))
 		if err != nil {
 			t.Fatal(err)
 		}

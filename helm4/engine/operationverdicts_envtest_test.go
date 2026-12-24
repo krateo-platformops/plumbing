@@ -117,9 +117,9 @@ func TestEnvtest_InstallAndUninstallReportPerChildVerdicts(t *testing.T) {
 		}
 	}
 	// helm's default delete policy, before-hook-creation, sends a delete of the hook before creating it.
-	// Both are counted, and none is named among the children.
-	if op.HooksExcluded != 2 {
-		t.Errorf("HooksExcluded = %d, want the hook's delete and create", op.HooksExcluded)
+	// Nothing was there, so only the creation is named, and not among the children.
+	if len(op.Hooks) != 1 || op.Hooks[0].Change != helmconfig.ChangeCreated || op.HooksExcluded != 0 {
+		t.Errorf("Hooks = %+v, HooksExcluded = %d; want the created hook, and 0", op.Hooks, op.HooksExcluded)
 	}
 
 	un, err := hc.Uninstall(context.Background(), "verdicts", &helmconfig.UninstallConfig{})

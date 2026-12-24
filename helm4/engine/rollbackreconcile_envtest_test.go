@@ -150,8 +150,8 @@ func TestEnvtest_ReconcileFoldsItsUpgradesResult(t *testing.T) {
 	if !res.Changed {
 		t.Fatal("control: a values change must be detected, or step 7 never runs")
 	}
-	if res.HooksExcluded == 0 {
-		t.Error("the real Upgrade's hook is not counted")
+	if got, want := changes(res.Hooks), []string{"fold-hook:created:create"}; !equalStrings(got, want) {
+		t.Errorf("the real Upgrade's hooks must be in the result: %v, want %v", got, want)
 	}
 	// The merge's verdict is there; the upgrade, after a converged merge, changed nothing more.
 	if got, want := changes(res.Objects), []string{"fold-a:specChanged:patch"}; !equalStrings(got, want) {

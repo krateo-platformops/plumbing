@@ -43,7 +43,7 @@ var (
 	namespace   string
 )
 
-const duplicateResourcesChartDir = "../../helm/v3/testdata/charts/duplicate-resources"
+const duplicateResourcesChartDir = "testdata/charts/duplicate-resources"
 
 func TestMain(m *testing.M) {
 	// First, before any cluster exists: kind must never touch the developer's

@@ -7,6 +7,7 @@ import (
 	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"helm.sh/helm/v4/pkg/kube"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/resource"
 )
@@ -15,7 +16,7 @@ import (
 // (plumbing#135), with the same classification Reconcile uses (objectVerdicts), so every write
 // site reads alike to a caller writing audit records.
 //
-//   - a hook write is left out (hookWrites counts them);
+//   - a hook write is left out (hookVerdicts);
 //   - a Create: each object helm refreshed from the server is created, the rest createFailed
 //     (helm's perform attempts every object, so an unrefreshed one failed, it was not skipped);
 //   - an Update (Upgrade, Rollback, an Install's adoption): objectVerdicts over helm's result, the
@@ -30,7 +31,7 @@ func operationVerdicts(writes []kubeWrite, contentKeys content.Keys, get func(*r
 	complete = true
 	for _, w := range writes {
 		if w.hook {
-			continue
+			continue // hookVerdicts
 		}
 		res := w.result
 		if res == nil {
@@ -57,6 +58,75 @@ func operationVerdicts(writes []kubeWrite, contentKeys content.Keys, get func(*r
 	}
 	sort.SliceStable(out, func(i, j int) bool { return verdictKey(out[i]) < verdictKey(out[j]) })
 	return out, complete, notAttempted
+}
+
+// hookVerdicts turns the writes of hook objects into verdicts, in the order helm did them
+// (helmconfig.OperationResult.Hooks says what they mean).
+//
+// helm runs a hook as delete (before-hook-creation, the default), create, and again delete when the policy says
+// so. The first of these removes what an earlier run left, or nothing: helm reports both as deleted, so what
+// was live before the call decides.
+func hookVerdicts(writes []kubeWrite) []helmconfig.ObjectVerdict {
+	var out []helmconfig.ObjectVerdict
+	for _, w := range writes {
+		if !w.hook {
+			continue
+		}
+		add := func(info *resource.Info, obj runtime.Object, verb string, change helmconfig.ObjectChange) {
+			out = append(out, verdictOf(info, obj, verb, change))
+		}
+		gone := map[string]bool{}
+		if w.result != nil {
+			for _, info := range w.result.Deleted {
+				gone[infoKey(info)] = true
+			}
+		}
+		for _, info := range w.resources {
+			key := infoKey(info)
+			before := w.live[key]
+			switch {
+			case w.op == opDelete && w.unread[key] != nil:
+				add(info, info.Object, "delete", helmconfig.ChangeDeleteUnknown)
+			case w.op == opDelete && before == nil:
+				// Nothing was there.
+			case w.op == opDelete && !gone[key]:
+				add(info, before, "delete", helmconfig.ChangeDeleteNotDone)
+			case w.op == opDelete:
+				add(info, before, "delete", helmconfig.ChangeDeleted)
+			case w.op != opCreate:
+			case uidOf(info.Object) == "": // helm refreshes what it created from the server's answer
+				change := helmconfig.ChangeCreateFailed
+				if before != nil {
+					change = helmconfig.ChangeUpdateFailed
+				}
+				add(info, before, "create", change)
+			case w.unread[key] != nil: // written; whether it was there before is not known
+				add(info, info.Object, "patch", helmconfig.ChangeCompareFailed)
+			case before != nil: // left by an earlier run, and no policy removed it
+				changed, err := semanticallyChanged(before, info.Object, nil)
+				switch {
+				case err != nil:
+					add(info, info.Object, "patch", helmconfig.ChangeCompareFailed)
+				case changed:
+					add(info, info.Object, "patch", helmconfig.ChangeSpec)
+				}
+			default:
+				add(info, info.Object, "create", helmconfig.ChangeCreated)
+			}
+		}
+	}
+	return out
+}
+
+func uidOf(obj runtime.Object) string {
+	if obj == nil {
+		return ""
+	}
+	acc, err := meta.Accessor(obj)
+	if err != nil {
+		return ""
+	}
+	return string(acc.GetUID())
 }
 
 // deleteVerdicts classifies one Delete call: what helm reports deleted is deleted; what it was asked
@@ -115,15 +185,4 @@ func keptByUninstall(manifest kube.ResourceList, writes []kubeWrite, get func(*r
 		out = append(out, verdictOf(info, info.Object, "delete", change))
 	}
 	return out
-}
-
-// hookWrites counts the hook objects written, one per object per call.
-func hookWrites(writes []kubeWrite) int {
-	n := 0
-	for _, w := range writes {
-		if w.hook {
-			n += len(w.resources) + len(w.target)
-		}
-	}
-	return n
 }
