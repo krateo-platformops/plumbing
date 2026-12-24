@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -67,6 +68,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 
 	specProps := rootObject(tr.transpile((*schemas.Type)(specSchema.ObjectAsType), "spec", map[string]bool{}))
 	tr.dropUntypedRules(specProps, "spec")
+	tr.warnLooseRequired()
 	// Give optional parents a `default: {}` when something beneath them is defaulted, so the
 	// apiserver materializes the parent and the nested defaults actually apply. Runs on spec only:
 	// status is written by controllers, not submitted by users, so there is no omitted-parent
@@ -94,6 +96,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 		st.collectRefs(statusSchema)
 		statusProps = rootObject(st.transpile((*schemas.Type)(statusSchema.ObjectAsType), "status", map[string]bool{}))
 		st.dropUntypedRules(statusProps, "status")
+		st.warnLooseRequired()
 		tr.warnings = append(tr.warnings, st.warnings...)
 	}
 	statusProps = rootObject(statusProps)
@@ -209,6 +212,17 @@ type transpiler struct {
 	// allOfDepth: the member declares none of the properties its rules test, the merge does.
 	allOfDecl  *apiextensionsv1.JSONSchemaProps
 	allOfDepth int
+	// loose is every authored `required` that its own node could not hold. An allOf merge takes the
+	// ones of its members (takeLooseRequired); what is left is reported (warnLooseRequired).
+	loose []looseRequired
+}
+
+// looseRequired is the `required` of a node that declares no properties.
+type looseRequired struct {
+	out   *apiextensionsv1.JSONSchemaProps // the transpiled node, by identity
+	path  string
+	names []string
+	lost  []string // names that ValuesDefaults does not supply: what the CRD fails to enforce
 }
 
 type hoistKey struct{ path, rule string }
@@ -425,6 +439,7 @@ func (t *transpiler) transpile(node *schemas.Type, path string, stack map[string
 		// Typed object with no declared properties -> open object (accept arbitrary content).
 		out.Type = "object"
 		copyObjectValidation(out, node)
+		t.addLooseRequired(out, node.Required, path)
 		if node.AdditionalProperties != nil && node.AdditionalProperties.IsBool && node.AdditionalProperties.Bool {
 			out.XPreserveUnknownFields = boolPtr(true)
 		} else if node.AdditionalProperties == nil {
@@ -513,15 +528,7 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 		}
 	}
 	if len(node.Required) > 0 {
-		req, dropped := t.requiredNotSuppliedByValues(append([]string(nil), node.Required...), path)
-		if len(dropped) > 0 {
-			if t.relaxedRequired == nil {
-				t.relaxedRequired = map[string][]string{}
-			}
-			t.relaxedRequired[path] = append(t.relaxedRequired[path], dropped...)
-		}
-		sort.Strings(req)
-		if len(req) > 0 {
+		if req := t.structuralRequired(node.Required, path); len(req) > 0 {
 			out.Required = req
 		}
 	}
@@ -544,6 +551,89 @@ func (t *transpiler) fillObject(out *apiextensionsv1.JSONSchemaProps, node *sche
 			out.XPreserveUnknownFields = boolPtr(true)
 		}
 	}
+}
+
+// structuralRequired is the sorted `required` the CRD states for the authored names: those
+// ValuesDefaults does not supply. The others are recorded in relaxedRequired.
+func (t *transpiler) structuralRequired(names []string, path string) []string {
+	req, dropped := t.requiredNotSuppliedByValues(append([]string(nil), names...), path)
+	if len(dropped) > 0 {
+		if t.relaxedRequired == nil {
+			t.relaxedRequired = map[string][]string{}
+		}
+		t.relaxedRequired[path] = append(t.relaxedRequired[path], dropped...)
+	}
+	sort.Strings(req)
+	return req
+}
+
+// addLooseRequired records the `required` of a node that has no place for it.
+func (t *transpiler) addLooseRequired(out *apiextensionsv1.JSONSchemaProps, names []string, path string) {
+	if len(names) == 0 {
+		return
+	}
+	l := looseRequired{out: out, path: path, names: names}
+	for _, n := range names {
+		if t.valuesOn() {
+			if _, ok := t.valueAt(n); ok {
+				continue
+			}
+		}
+		l.lost = append(l.lost, n)
+	}
+	t.loose = append(t.loose, l)
+}
+
+// takeLooseRequired hands over what addLooseRequired recorded for a node.
+func (t *transpiler) takeLooseRequired(out *apiextensionsv1.JSONSchemaProps) []string {
+	for i, l := range t.loose {
+		if l.out == out {
+			t.loose = append(t.loose[:i], t.loose[i+1:]...)
+			return l.names
+		}
+	}
+	return nil
+}
+
+// warnLooseRequired reports every `required` no merge took.
+func (t *transpiler) warnLooseRequired() {
+	for _, l := range t.loose {
+		if len(l.lost) > 0 {
+			t.warn(l.path, KindConstraintDropped, fmt.Sprintf(
+				"required %q on a node that declares no properties -> dropped", l.lost))
+		}
+	}
+	t.loose = nil
+}
+
+// mergeKeywords are the validations a merge can lose, in the order a warning names them.
+var mergeKeywords = []string{"type", "format", "enum", "x-kubernetes-int-or-string",
+	"minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "pattern",
+	"items", "minItems", "maxItems", "x-kubernetes-list-type",
+	"additionalProperties", "minProperties", "maxProperties", "anyOf", "oneOf", "not"}
+
+// lostInMerge names the validations of one allOf contributor that mergeAllOf does not take over. It
+// takes an object's properties, required and rules, and nothing of any other type.
+func lostInMerge(sub *apiextensionsv1.JSONSchemaProps) []string {
+	raw, err := json.Marshal(sub)
+	if err != nil {
+		return nil
+	}
+	var set map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &set); err != nil {
+		return nil
+	}
+	var lost []string
+	for _, k := range mergeKeywords {
+		if _, ok := set[k]; !ok || (k == "type" && sub.Type == "object") {
+			continue
+		}
+		if k == "type" {
+			k += ": " + sub.Type
+		}
+		lost = append(lost, k)
+	}
+	return lost
 }
 
 // transpileAllOf deep-merges allOf members (and the base node's own keywords) into one object, then
@@ -622,6 +712,9 @@ func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[strin
 	// and forcing `type: object` would refuse the strings, numbers and lists the members accept
 	// (plumbing#186), so the result is any value instead.
 	sawObject := false
+	// `required` of contributors that declare no properties of their own (plumbing#347): it holds for
+	// the merged node when that is an object.
+	var loose []string
 
 	absorb := func(member int, n *schemas.Type) {
 		if n == nil {
@@ -641,6 +734,15 @@ func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[strin
 		if len(sub.XValidations) > 0 {
 			rules(member, sub.XValidations)
 		}
+		loose = append(loose, t.takeLooseRequired(sub)...)
+		if lost := lostInMerge(sub); len(lost) > 0 {
+			who := "the node"
+			if member >= 0 {
+				who = fmt.Sprintf("allOf/%d", member)
+			}
+			t.warn(path, KindConstraintDropped, fmt.Sprintf(
+				"%s declares %s, which the merge of an allOf cannot carry -> dropped", who, strings.Join(lost, ", ")))
+		}
 		if sub.Type != "" && sub.Type != "object" {
 			// non-object member in an allOf we can't structurally merge — widen.
 			merged.XPreserveUnknownFields = boolPtr(true)
@@ -655,7 +757,8 @@ func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[strin
 		for _, r := range sub.Required {
 			reqSet[r] = true
 		}
-		if sub.XPreserveUnknownFields != nil && *sub.XPreserveUnknownFields {
+		// A map's keys are not declared on the merge, so without this the apiserver would prune them.
+		if (sub.XPreserveUnknownFields != nil && *sub.XPreserveUnknownFields) || sub.AdditionalProperties != nil {
 			merged.XPreserveUnknownFields = boolPtr(true)
 		}
 		if merged.Description == "" && sub.Description != "" {
@@ -676,7 +779,17 @@ func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[strin
 		if node.Description != "" {
 			out.Description = node.Description
 		}
+		t.addLooseRequired(out, uniqueStrings(loose), path) // an allOf around this one may be an object
 		return out
+	}
+	var open []string // not yet required, nor already found to be supplied by ValuesDefaults
+	for _, r := range uniqueStrings(loose) {
+		if !reqSet[r] && !slices.Contains(t.relaxedRequired[path], r) {
+			open = append(open, r)
+		}
+	}
+	for _, r := range t.structuralRequired(open, path) {
+		reqSet[r] = true
 	}
 	if len(merged.Properties) == 0 {
 		merged.Properties = nil
@@ -1118,7 +1231,56 @@ func (t *transpiler) untyped(out *apiextensionsv1.JSONSchemaProps, node *schemas
 	if node.ConstNull {
 		t.warn(path, KindConstraintDropped, "const: null without a typed node -> any value (constraint dropped)")
 	}
+	if kws := untypedConstraints(out, node); len(kws) > 0 {
+		t.warn(path, KindConstraintDropped, strings.Join(kws, ", ")+" without a typed node -> any value (constraint dropped)")
+	}
+	t.addLooseRequired(av, node.Required, path)
 	return av
+}
+
+// untypedConstraints names the value validations of a node without a type (plumbing#344). JSON Schema
+// applies each only to values of its own type, so no type can be inferred from them: minLength on such
+// a node still accepts a number. out holds the union attachUnion kept, if any.
+func untypedConstraints(out *apiextensionsv1.JSONSchemaProps, node *schemas.Type) []string {
+	var kws []string
+	for _, k := range []struct {
+		name string
+		set  bool
+	}{
+		{"format", node.Format != ""},
+		{"minimum", node.Minimum != nil},
+		{"exclusiveMinimum", node.ExclusiveMinimum != nil},
+		{"maximum", node.Maximum != nil},
+		{"exclusiveMaximum", node.ExclusiveMaximum != nil},
+		{"multipleOf", node.MultipleOf != nil},
+		{"minLength", node.MinLength > 0},
+		{"maxLength", node.MaxLength > 0},
+		{"pattern", node.Pattern != ""},
+		{"minItems", node.MinItems > 0},
+		{"maxItems", node.MaxItems > 0},
+		{"uniqueItems", node.UniqueItems},
+		{"minProperties", node.MinProperties > 0},
+		{"maxProperties", node.MaxProperties > 0},
+		{"anyOf", len(out.AnyOf) > 0},
+		{"oneOf", len(out.OneOf) > 0},
+	} {
+		if k.set {
+			kws = append(kws, k.name)
+		}
+	}
+	return kws
+}
+
+func uniqueStrings(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // rootObject keeps the spec and status roots objects. A Helm values root is always a map, so an
