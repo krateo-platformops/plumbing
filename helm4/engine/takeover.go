@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 
 	"helm.sh/helm/v4/pkg/kube"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -15,7 +14,7 @@ import (
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 )
 
-// What the chart no longer renders has to go, also when Helm 3 wrote it.
+// What the chart no longer renders has to go, also when another Helm wrote it.
 //
 // A server-side apply removes only fields its own manager owns. What Helm 3 wrote belongs to another entry of
 // managedFields, so a field the chart drops would stay for good. That entry can't be taken over as a whole:
@@ -28,9 +27,22 @@ import (
 // apply that follows removes it. Everything else stays in the other entry, where it does no harm: the apply
 // forces the values of the fields the chart renders.
 
-// heldByHelm3 are the field managers under which Helm 3 wrote the children of a composition: Helm names
-// the manager after the program, and the composition controller's program is called "controller".
-var heldByHelm3 = []string{"controller"}
+// heldByHelm says whether e is an entry in which Helm holds what it wrote to a release's children. Helm names
+// the manager after the program: "controller" is Helm 3 in the composition controller, "helm" is its command
+// line, for a release that was installed by hand before a composition took it over. The command line of Helm 4
+// has the same name and applies.
+func heldByHelm(e metav1.ManagedFieldsEntry) bool {
+	if e.Subresource != "" || e.FieldsV1 == nil {
+		return false
+	}
+	switch e.Operation {
+	case metav1.ManagedFieldsOperationUpdate:
+		return e.Manager == "controller" || e.Manager == "helm"
+	case metav1.ManagedFieldsOperationApply:
+		return e.Manager == "helm"
+	}
+	return false
+}
 
 // takeOver does it for each live target, before the target is written. original is the release as it is
 // stored. live is brought up to date. Every write to a release's children goes through here first
@@ -54,7 +66,7 @@ func (c *client) takeOver(original, target kube.ResourceList, live map[string]ru
 	return errors.Join(errs...)
 }
 
-// droppedToManager is live's managedFields after what stored has and rendered doesn't moved from Helm 3's
+// droppedToManager is live's managedFields after what stored has and rendered doesn't moved from Helm's other
 // entries to the apply entry of manager; nil when nothing moves.
 func droppedToManager(live runtime.Object, stored, rendered map[string]any, manager string) ([]metav1.ManagedFieldsEntry, error) {
 	acc, err := apimeta.Accessor(live)
@@ -71,8 +83,10 @@ func droppedToManager(live runtime.Object, stored, rendered map[string]any, mana
 	for _, e := range acc.GetManagedFields() {
 		if e.Manager == manager && e.Operation == metav1.ManagedFieldsOperationApply && e.Subresource == "" {
 			mine = len(out)
+			out = append(out, e)
+			continue
 		}
-		if e.Operation != metav1.ManagedFieldsOperationUpdate || e.Subresource != "" || e.FieldsV1 == nil || !slices.Contains(heldByHelm3, e.Manager) {
+		if !heldByHelm(e) {
 			out = append(out, e)
 			continue
 		}
