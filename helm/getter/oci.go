@@ -77,7 +77,7 @@ func (g *ociGetter) getResolved(ctx context.Context, opts GetOptions) (io.Reader
 	// (oras-go registry/remote/repository.go blobStore.Fetch), not the bytes.
 	if opts.Digest != "" || opts.ArchiveDigest != "" {
 		if chartLayerDesc.Size > MaxResponseSize {
-			return nil, fetchInfo{}, fmt.Errorf("chart layer of %s exceeds %d bytes", m.refString, MaxResponseSize)
+			return nil, fetchInfo{}, fmt.Errorf("%w: the chart layer of %s, the limit is %d bytes", ErrResponseTooLarge, m.refString, MaxResponseSize)
 		}
 		b, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
 		if err != nil {
@@ -128,7 +128,7 @@ func (g *ociGetter) getSigned(ctx context.Context, opts GetOptions) (*signedChar
 		return nil, fmt.Errorf("%w: the manifest of %s has no %s layer (the chart is unsigned)", ErrProvenance, m.refString, ProvLayerMediaType)
 	}
 	if chartLayerDesc.Size > MaxResponseSize || provDesc.Size > MaxResponseSize {
-		return nil, fmt.Errorf("chart or provenance layer of %s exceeds %d bytes", m.refString, MaxResponseSize)
+		return nil, fmt.Errorf("%w: the chart or provenance layer of %s, the limit is %d bytes", ErrResponseTooLarge, m.refString, MaxResponseSize)
 	}
 	chart, err := content.FetchAll(ctx, m.repo, *chartLayerDesc)
 	if err != nil {

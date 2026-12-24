@@ -147,15 +147,7 @@ type cacheReader interface {
 }
 
 func cachedSigned(c cacheReader, key, provKey, nameKey, version string) (*signedChart, bool) {
-	read := func(k string) ([]byte, bool) {
-		rc, ok := c.Get(k, version)
-		if !ok {
-			return nil, false
-		}
-		defer rc.Close()
-		b, err := io.ReadAll(io.LimitReader(rc, MaxResponseSize))
-		return b, err == nil
-	}
+	read := func(k string) ([]byte, bool) { return readCached(c, k, version, MaxResponseSize) }
 	chart, ok1 := read(key)
 	prov, ok2 := read(provKey)
 	name, ok3 := read(nameKey)

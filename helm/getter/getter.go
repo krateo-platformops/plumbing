@@ -244,7 +244,9 @@ func fetch(ctx context.Context, opts GetOptions) (io.Reader, error) {
 	return bytes.NewReader(body), nil
 }
 
-// ErrResponseTooLarge is returned for a response larger than MaxResponseSize.
+// ErrResponseTooLarge is returned for a chart or index larger than MaxResponseSize, from every source
+// that checks it: HTTP(S), an OCI layer that is read whole (a pinned digest, provenance), and an
+// archive whose digest is verified. Asking again doesn't help.
 var ErrResponseTooLarge = errors.New("response too large")
 
 // maxInitialBuffer is the most readLimited allocates before a byte has arrived.
