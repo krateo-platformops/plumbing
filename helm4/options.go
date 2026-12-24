@@ -1,6 +1,7 @@
 package helm4
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -72,6 +73,14 @@ func WithFieldValidation(v FieldValidation) Option {
 // callers that enable it own invalidating it (Client.ResetDiscoveryCache).
 func WithDiscoveryCache() Option {
 	return func(c *Client) { c.discoveryCache = true }
+}
+
+// WithReadyWaitContext ends the wait for ready objects of an install, upgrade or rollback when ctx ends:
+// for a caller that learns that the wait is pointless, because its object has changed or is being deleted.
+// Nothing else is cut short, neither the apply before it nor hooks nor the wait for deleted objects, and the
+// release is recorded as failed, as after a timeout.
+func WithReadyWaitContext(ctx context.Context) Option {
+	return func(c *Client) { c.readyWait = ctx }
 }
 
 // WithLogHandler is SetLogger at construction.
