@@ -32,7 +32,7 @@ jobs:
 
       # ASSERT THE TOOLCHAIN PIN REACHED THIS RUNNER, rather than trusting two settings to agree.
       #
-      # go.mod pins `toolchain go1.26.10`, and that pin is what govulncheck prices the standard
+      # go.mod pins `toolchain go1.26.12`, and that pin is what govulncheck prices the standard
       # library against: with the pin, plumbing reports 25 called vulnerabilities; without it, 59,
       # because the toolchain then falls back to the `go` directive (#73).
       #
@@ -40,8 +40,8 @@ jobs:
       # cross — found by the oasgen-provider session measuring their own CI rather than reading it:
       #
       #   setup-go  GOTOOLCHAIN  effective
-      #   v6        local        1.26.10   v6 reads the toolchain line and installs it directly
-      #   v5        auto         1.26.10   v5 installs the DIRECTIVE, then `go` self-downloads
+      #   v6        local        1.26.12   v6 reads the toolchain line and installs it directly
+      #   v5        auto         1.26.12   v5 installs the DIRECTIVE, then `go` self-downloads
       #   v5        local        1.26.0    WRONG STDLIB, SILENTLY -- or a hard failure
       #
       # This job is the first row. Each half looks fine in isolation, and the broken pair is reached
@@ -145,7 +145,7 @@ jobs:
 
       # ASSERT THE TOOLCHAIN PIN REACHED THIS RUNNER, rather than trusting two settings to agree.
       #
-      # go.mod pins `toolchain go1.26.10`, and that pin is what govulncheck prices the standard
+      # go.mod pins `toolchain go1.26.12`, and that pin is what govulncheck prices the standard
       # library against: with the pin, plumbing reports 25 called vulnerabilities; without it, 59,
       # because the toolchain then falls back to the `go` directive (#73).
       #
@@ -153,8 +153,8 @@ jobs:
       # cross — found by the oasgen-provider session measuring their own CI rather than reading it:
       #
       #   setup-go  GOTOOLCHAIN  effective
-      #   v6        local        1.26.10   v6 reads the toolchain line and installs it directly
-      #   v5        auto         1.26.10   v5 installs the DIRECTIVE, then `go` self-downloads
+      #   v6        local        1.26.12   v6 reads the toolchain line and installs it directly
+      #   v5        auto         1.26.12   v5 installs the DIRECTIVE, then `go` self-downloads
       #   v5        local        1.26.0    WRONG STDLIB, SILENTLY -- or a hard failure
       #
       # This job is the first row. Each half looks fine in isolation, and the broken pair is reached
