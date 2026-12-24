@@ -15,7 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-const driftHooksChartDir = "testdata/charts/drift-hooks"
+const driftHooksChartDir = "../../helm/v3/testdata/charts/drift-hooks"
 
 // helmRevisionCount returns the number of stored helm release revisions
 // (secret-backed) for releaseName. A no-op reconcile must NOT increase it.

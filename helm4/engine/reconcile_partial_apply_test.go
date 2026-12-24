@@ -7,4 +7,4 @@ package engine
 // (it appends to Updated "regardless"), so the verdicts read the refreshed object instead. This pins
 // that helm behaviour at plumbing's helm version: a helm bump must keep it green (see go.mod).
 
-const partialApplyChartDir = "testdata/charts/partial-apply"
+const partialApplyChartDir = "../../helm/v3/testdata/charts/partial-apply"

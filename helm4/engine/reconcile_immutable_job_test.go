@@ -24,7 +24,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
 )
 
-const immutableJobChartDir = "testdata/charts/immutable-job"
+const immutableJobChartDir = "../../helm/v3/testdata/charts/immutable-job"
 
 type jobProbe struct {
 	t       *testing.T
