@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -40,20 +41,25 @@ spec:
       {{- end }}
 `
 
-// A release Helm 3 wrote, taken on by this engine. What the chart drops goes, in the first upgrade and in
+// A release another Helm wrote, taken on by this engine. What the chart drops goes, in the first upgrade and in
 // every later one. What another program wrote under the same manager name stays: "controller" is also
 // what rest-dynamic-controller is called, and its finalizer keeps the external resource from being left behind.
 func TestEnvtest_OnlyWhatTheChartDropsIsTakenFromHelm3(t *testing.T) {
 	e := newWNEnv(t)
+	t.Run("the composition controller with Helm 3", func(t *testing.T) { onlyWhatTheChartDrops(t, e, "h3", "controller", false) })
+	t.Run("the command line of Helm 3", func(t *testing.T) { onlyWhatTheChartDrops(t, e, "cli3", "helm", false) })
+	t.Run("the command line of Helm 4", func(t *testing.T) { onlyWhatTheChartDrops(t, e, "cli4", "helm", true) })
+}
+
+func onlyWhatTheChartDrops(t *testing.T, e *wnEnv, rel, wroteIt string, applies bool) {
 	ctx := context.Background()
-	const rel = "h3"
 	url := serveFiles(t, map[string]string{"Chart.yaml": chartYAML, "templates/d.yaml": takeoverDeployment})
 	if _, err := e.hc.Install(ctx, rel, url, &helmconfig.InstallConfig{Namespace: "default"}); err != nil {
 		t.Fatal(err)
 	}
 	ds := e.cs.AppsV1().Deployments("default")
 
-	// As Helm 3 leaves it: created by the program called "controller".
+	// As the other Helm leaves it.
 	d, err := ds.Get(ctx, rel, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +69,17 @@ func TestEnvtest_OnlyWhatTheChartDropsIsTakenFromHelm3(t *testing.T) {
 	}
 	d.ObjectMeta = metav1.ObjectMeta{Name: rel, Labels: d.Labels, Annotations: d.Annotations}
 	d.Status = appsv1.DeploymentStatus{}
-	if _, err := ds.Create(ctx, d, metav1.CreateOptions{FieldManager: "controller"}); err != nil {
+	if applies {
+		d.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"}
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ds.Patch(ctx, rel, types.ApplyPatchType, raw, metav1.PatchOptions{FieldManager: wroteIt})
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := ds.Create(ctx, d, metav1.CreateOptions{FieldManager: wroteIt}); err != nil {
 		t.Fatal(err)
 	}
 	// Another program of the same name, and one with a name of its own.
