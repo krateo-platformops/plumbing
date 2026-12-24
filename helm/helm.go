@@ -299,6 +299,8 @@ type ReconcileResult struct {
 	// stored release, or step 7 after a detected change), as OperationResult.HooksExcluded. The
 	// self-heal merge itself sends no hook (plumbing#139).
 	HooksExcluded int
+	// Hooks is the hook objects of the operation Reconcile ran, as OperationResult.Hooks.
+	Hooks []ObjectVerdict
 
 	// WriteWithheld is true when UpgradeConfig.WriteNothing was in effect: Reconcile wrote nothing,
 	// and the Would* fields say what it would have written.
@@ -478,8 +480,8 @@ var ErrOperationInProgress = errors.New("another helm operation is in progress o
 //
 // The verdicts come from what helm SENT, observed at the action configuration's KubeClient, never
 // re-derived from manifests in the caller: the lists each Create, Update and Delete received and
-// what each returned. Hook objects (helm.sh/hook) are not release children; they are left out of
-// Objects and counted in HooksExcluded.
+// what each returned. Hook objects (helm.sh/hook) are not release children: they are left out of
+// Objects, and named in Hooks or counted in HooksExcluded.
 type OperationResult struct {
 	// Release is the release the operation left: the installed, upgraded or rolled-back revision, or
 	// the uninstalled release's last revision. nil when the operation failed before helm returned one.
@@ -497,7 +499,19 @@ type OperationResult struct {
 	// HooksExcluded counts the hook WRITES the operation sent, one per object per call, which
 	// Objects leaves out. A hook helm deletes and recreates (its default delete policy,
 	// before-hook-creation) counts twice: the delete and the create are both writes.
+	//
+	// 0 when Hooks names them instead.
 	HooksExcluded int
+	// Hooks is what the operation did to hook objects (helm.sh/hook), in the order it was done: which object
+	// was created, changed or deleted, with the UID it had. Never mixed into Objects: a hook object is not a
+	// child of the release, and a hook that runs before and after an upgrade is there twice.
+	//
+	// An object an earlier run left behind, deleted only to be created again (before-hook-creation), has no
+	// entry of its own: the creation, with the new UID, stands for both. An object that its delete policy
+	// removes again in the same operation has two, created and deleted, because it existed in between.
+	//
+	// Nil from an implementation that only counts them in HooksExcluded (helm/v3).
+	Hooks []ObjectVerdict
 }
 
 // Client is the interface that the rest of your app uses.
