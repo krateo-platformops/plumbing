@@ -66,6 +66,7 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 	tr.collectRefs(specSchema)
 
 	specProps := rootObject(tr.transpile((*schemas.Type)(specSchema.ObjectAsType), "spec", map[string]bool{}))
+	tr.dropUntypedRules(specProps, "spec")
 	// Give optional parents a `default: {}` when something beneath them is defaulted, so the
 	// apiserver materializes the parent and the nested defaults actually apply. Runs on spec only:
 	// status is written by controllers, not submitted by users, so there is no omitted-parent
@@ -91,7 +92,8 @@ func generateDirect(opts Options) ([]byte, []Warning, error) {
 		statusCheck = checkDefaults("status schema", opts.StatusSchema, statusSchema)
 		st := &transpiler{refs: map[string]*schemas.Type{}, carried: tr.carried, target: target, hoisted: tr.hoisted}
 		st.collectRefs(statusSchema)
-		statusProps = st.transpile((*schemas.Type)(statusSchema.ObjectAsType), "status", map[string]bool{})
+		statusProps = rootObject(st.transpile((*schemas.Type)(statusSchema.ObjectAsType), "status", map[string]bool{}))
+		st.dropUntypedRules(statusProps, "status")
 		tr.warnings = append(tr.warnings, st.warnings...)
 	}
 	statusProps = rootObject(statusProps)
@@ -585,18 +587,21 @@ func (t *transpiler) transpileAllOf(node *schemas.Type, path string, stack map[s
 	return out
 }
 
-// authoredRules is the x-kubernetes-validations the input states on n, or on the $ref target n points at.
-func (t *transpiler) authoredRules(n *schemas.Type) []schemas.ValidationRule {
-	for i := 0; i < 8 && n != nil; i++ {
-		if len(n.XValidations) > 0 {
-			return n.XValidations
+// dropUntypedRules removes the rules of every node with no type, with a warning each: the apiserver
+// builds no CEL type for such a node and refuses any rule on it (plumbing#316). It runs on the whole
+// tree, after rootObject, because a node without a type can still get one: the root always does, and
+// an allOf member hands its rules to its parent.
+func (t *transpiler) dropUntypedRules(root *apiextensionsv1.JSONSchemaProps, path string) {
+	walkRuleTree(root, nil, path, func(n *apiextensionsv1.JSONSchemaProps, _ *field.Path, path string) {
+		if n.Type != "" || n.XIntOrString {
+			return
 		}
-		if n.Ref == "" {
-			return nil
+		for _, r := range n.XValidations {
+			t.warn(path, KindConstraintDropped, fmt.Sprintf(
+				"x-kubernetes-validations rule %q is on a node without a type, where a CRD can't hold it; give the node a type -> dropped", r.Rule))
 		}
-		n = t.refs[normalizeRefPointer(n.Ref)]
-	}
-	return nil
+		n.XValidations = nil
+	})
 }
 
 func hasRule(rs []apiextensionsv1.ValidationRule, rule string) bool {
@@ -633,16 +638,8 @@ func (t *transpiler) mergeAllOf(node *schemas.Type, path string, stack map[strin
 		if sub == nil {
 			return
 		}
-		// An untyped node (a member that only constrains: {required: [...]}, {x-kubernetes-validations: ...})
-		// is built without its extensions, so its authored rules are read from the input as well.
-		rs := sub.XValidations
-		for _, r := range t.authoredRules(n) {
-			if !hasRule(rs, r.Rule) {
-				rs = append(rs[:len(rs):len(rs)], toValidationRule(r))
-			}
-		}
-		if len(rs) > 0 {
-			rules(member, rs)
+		if len(sub.XValidations) > 0 {
+			rules(member, sub.XValidations)
 		}
 		if sub.Type != "" && sub.Type != "object" {
 			// non-object member in an allOf we can't structurally merge — widen.
@@ -1101,13 +1098,17 @@ func anyValue() *apiextensionsv1.JSONSchemaProps {
 // on purpose ({default: 0.5}), and the default used to vanish here with no
 // warning, along with the description, title and example. An enum can't be
 // kept, since the apiserver refuses one on an untyped node, so it is dropped
-// with a ConstraintDropped warning.
+// with a ConstraintDropped warning. The rules stay on the node until
+// dropUntypedRules, which knows whether it got a type after all.
 func (t *transpiler) untyped(out *apiextensionsv1.JSONSchemaProps, node *schemas.Type, path string) *apiextensionsv1.JSONSchemaProps {
 	av := anyValue()
 	av.Description = out.Description
 	av.Title = node.Title
 	t.copyDefault(av, node, path)
 	t.copyExample(av, node, path)
+	for _, r := range node.XValidations {
+		av.XValidations = append(av.XValidations, toValidationRule(r))
+	}
 	// Only an enum whose first value is null gets here (inferType types a node from its enum's first
 	// value and from any non-null const), and `const: null`, which a CRD can't hold on an untyped
 	// node: a CEL rule can't reference it, and null isn't stored there (plumbing#227).
@@ -1592,8 +1593,13 @@ func ruleKey(p string) (string, bool) {
 // path of each (properties ".k", items "[]", additionalProperties "{}"), children written back.
 func walkRuleTree(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, ip string, visit func(n *apiextensionsv1.JSONSchemaProps, fp *field.Path, ip string)) {
 	visit(n, fp, ip)
-	for name, c := range n.Properties {
-		c := c
+	names := make([]string, 0, len(n.Properties))
+	for name := range n.Properties {
+		names = append(names, name)
+	}
+	sort.Strings(names) // visit may warn, and warnings come in a fixed order
+	for _, name := range names {
+		c := n.Properties[name]
 		walkRuleTree(&c, fp.Child("properties").Key(name), ip+"."+name, visit)
 		n.Properties[name] = c
 	}

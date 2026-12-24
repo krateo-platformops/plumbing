@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-24 — crdgen: an authored CEL rule on a node without a type is never lost silently**:
+  A CRD can't hold an `x-kubernetes-validations` rule on a node without a `type`: the apiserver builds no CEL type for it and refuses the rule. crdgen left such a rule out without a warning, and beside an `allOf` or a union of divergent shapes it kept the rule and the generation failed with an internal error (plumbing#316). Now the rule is dropped with one `ConstraintDropped` warning naming the node and the rule (so `Options.Strict` refuses the schema), in all three cases, for spec and status. BEHAVIOUR: the root of the spec or status always becomes an object, so a rule on a root without a `type` is now carried; if it doesn't compile there, the generation fails, as it does for a root with `type: object`. Giving the node a type is what makes the rule enforced. Tests in `crdgen/untyped_cel_test.go`.
+
 - **2026-12-24 — helm/getter: every source has the size limit, with the same error**:
   An OCI chart or provenance layer above `MaxResponseSize` (100 MiB), read whole for a pinned digest, an archive digest or its provenance, and an archive whose digest is verified, failed with an error of its own text. They now wrap `ErrResponseTooLarge`, as HTTP(S) does since v1.149.0, so a caller can stop asking again. A cached signed chart above the limit counts as not cached; before, it was read cut off. An OCI chart asked for by tag alone had no limit at all: a layer whose manifest states more is now refused before it is requested, and the stream ends with the same error when more arrives than the limit, never with an end of file. The stream can no longer be cast to an `io.Seeker`, which it was with some registries only.
 
