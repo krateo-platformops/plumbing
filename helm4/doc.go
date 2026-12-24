@@ -26,4 +26,9 @@
 // status watcher until every child is ready (decision D4) and a Krateo CR is judged by its Ready
 // condition; rollback, recovery and uninstall use hookOnly, whose WaitForDelete this package makes
 // real. See WaitStrategy, DefaultOperationTimeout, WithKrateoGroups and WaitError.
+//
+// P2.3 is the engine (package engine): plumbing/helm's Client on Helm 4, so that a consumer changes the
+// import and not its calls. It builds every action through EnforceInstall, EnforceUpgrade,
+// EnforceRollback and EnforceUninstall of this package, so the rules above hold there too. Schemas reads
+// the cluster's published schemas, with which the engine finds undeclared fields before it writes.
 package helm4

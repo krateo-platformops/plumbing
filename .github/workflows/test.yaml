@@ -196,6 +196,25 @@ jobs:
       - name: Integration tests (kind)
         run: make test-integration
 
+  helm4-integration:
+    # As `integration`, for the engine of the nested module. A job of its own: each of the two suites
+    # creates a kind cluster, and both together do not fit one runner's time.
+    name: helm4 integration (real cluster)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: helm4/go.mod
+          cache: true
+          cache-dependency-path: helm4/go.sum
+
+      - name: Integration tests (kind)
+        run: make helm4-integration
+
   lint-docs:
     name: lint-docs
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@7da11cb60cee5cbfc7d9e8c9328692807b43cefd # 2.0.0

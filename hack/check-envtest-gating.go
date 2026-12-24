@@ -9,7 +9,10 @@
 // would fail every plain `go test ./...`; a file that is gated by a tag other than envtest would never
 // run under `make test-envtest`. Either is a defect, and neither shows in a grep of messages.
 //
+// It checks the module it is started in, and skips modules below it:
+//
 //	go run ./hack/check-envtest-gating.go
+//	cd helm4 && go run ../hack/check-envtest-gating.go
 package main
 
 import (
@@ -64,7 +67,17 @@ func main() {
 	var users []string
 	fset := token.NewFileSet()
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			// A folder with its own go.mod is a module of its own: go list ./... doesn't go into it.
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		f, perr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
