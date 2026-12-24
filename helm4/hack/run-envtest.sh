@@ -19,7 +19,8 @@ if [ -z "${KUBEBUILDER_ASSETS:-}" ] || [ ! -d "$KUBEBUILDER_ASSETS" ]; then
 fi
 echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
 ls "$KUBEBUILDER_ASSETS"
-declared=$(grep -rh '^func TestEnvtest' --include='*_test.go' . | wc -l | tr -d ' ')
+# takeover/ is a module of its own, go test ./... doesn't go into it.
+declared=$(grep -rh '^func TestEnvtest' --include='*_test.go' --exclude-dir=takeover . | wc -l | tr -d ' ')
 if [ "$declared" != "$EXPECTED_ENVTEST" ]; then
   echo "::error::$declared TestEnvtest* functions are declared, EXPECTED_ENVTEST=$EXPECTED_ENVTEST: update both together" >&2
   exit 1

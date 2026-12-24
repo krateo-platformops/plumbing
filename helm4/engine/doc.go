@@ -10,6 +10,4 @@
 //   - an operation needs a time limit: its own, or WithDefaultTimeout;
 //   - Wait waits with Helm 4's status watcher until every child is ready, not only for some kinds;
 //   - an uninstall names what Helm 4 leaves in place because its ownership marks are not this release's.
-//
-// What it does not do yet is refused with ReasonNotYet (unfinished.go), never skipped.
 package engine

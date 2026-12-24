@@ -103,6 +103,88 @@ func TestEnvtest_RollbackReportsItsWrites(t *testing.T) {
 	}
 }
 
+func TestEnvtest_ReconcileKeepsAFailedFirstInstallsVerdicts(t *testing.T) {
+	hc := envtestClient(t)
+	// No stored release, so Reconcile installs through Upgrade. One child lands in a namespace that
+	// does not exist, so the install fails, after creating the other.
+	url := serveFiles(t, map[string]string{
+		"Chart.yaml":         chartYAML,
+		"templates/ok.yaml":  valuedCM("first-ok", "default"),
+		"templates/bad.yaml": valuedCM("first-bad", "no-such-namespace"),
+	})
+	res, err := hc.Reconcile(context.Background(), "first", url, &helmconfig.UpgradeConfig{})
+	if err == nil {
+		t.Fatal("the install must fail: one child's namespace does not exist")
+	}
+	if res == nil {
+		t.Fatalf("a failed first install that wrote children must return their verdicts, got nil (err: %v)", err)
+	}
+	// Sorted by identity: namespace, then name.
+	if got, want := changes(res.Objects), []string{"first-ok:created:create", "first-bad:createFailed:create"}; !equalStrings(got, want) {
+		t.Errorf("verdicts = %v, want %v", got, want)
+	}
+	if res.Changed {
+		t.Error("a failed reconcile reports Changed=false")
+	}
+}
+
+func TestEnvtest_ReconcileFoldsItsUpgradesResult(t *testing.T) {
+	hc := envtestClient(t)
+	ctx := context.Background()
+	url := serveFiles(t, map[string]string{
+		"Chart.yaml":       chartYAML,
+		"templates/a.yaml": valuedCM("fold-a", "default"),
+		// A hook only the real Upgrade sends: the self-heal merge runs no hook.
+		"templates/hook.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: fold-hook\n  namespace: default\n" +
+			"  annotations:\n    helm.sh/hook: post-upgrade\n    helm.sh/hook-delete-policy: before-hook-creation\ndata:\n  k: v\n",
+	})
+	if _, err := hc.Install(ctx, "fold", url, &helmconfig.InstallConfig{Namespace: "default"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// A values change: the merge patches fold-a, detects the change, and runs the real Upgrade,
+	// which runs the post-upgrade hook.
+	res, err := hc.Reconcile(ctx, "fold", url, &helmconfig.UpgradeConfig{ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"k": "w"}}})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if !res.Changed {
+		t.Fatal("control: a values change must be detected, or step 7 never runs")
+	}
+	if res.HooksExcluded == 0 {
+		t.Error("the real Upgrade's hook is not counted")
+	}
+	// The merge's verdict is there; the upgrade, after a converged merge, changed nothing more.
+	if got, want := changes(res.Objects), []string{"fold-a:specChanged:patch"}; !equalStrings(got, want) {
+		t.Errorf("verdicts = %v, want %v", got, want)
+	}
+	if !res.ObjectsComplete {
+		t.Error("both phases were observed, so the result is complete")
+	}
+}
+
+// The no-stored-release path INSTALLS (plumbing#139). It used to run helm's Upgrade action, which
+// never installs, so it failed on every chart with "has no deployed releases" and wrote nothing.
+func TestEnvtest_ReconcileInstallsWhenNoReleaseIsStored(t *testing.T) {
+	hc := envtestClient(t)
+	ctx := context.Background()
+	url := serveFiles(t, map[string]string{"Chart.yaml": chartYAML, "templates/ok.yaml": valuedCM("fresh-ok", "default")})
+	res, err := hc.Reconcile(ctx, "fresh", url, &helmconfig.UpgradeConfig{})
+	if err != nil {
+		t.Fatalf("a first reconcile of a valid chart must install it: %v", err)
+	}
+	if !res.Changed || res.Release == nil || res.Release.Revision != 1 {
+		t.Errorf("Changed=%v release=%+v, want true and revision 1", res.Changed, res.Release)
+	}
+	if got, want := changes(res.Objects), []string{"fresh-ok:created:create"}; !equalStrings(got, want) {
+		t.Errorf("verdicts = %v, want %v", got, want)
+	}
+	// Control: the release is really stored, so the next reconcile self-heals against it.
+	rel, err := hc.GetRelease(ctx, "fresh", &helmconfig.GetConfig{})
+	if err != nil || rel == nil {
+		t.Fatalf("the release must be stored after the first reconcile: rel=%v err=%v", rel, err)
+	}
+}
+
 // core-provider#465, on a real apiserver: a rollback whose only change to a child is an authorization
 // LABEL is specChanged when RollbackConfig declares that label, and metadataOnly when it declares
 // nothing (the control). This drives Rollback's own call sites, not only the accessor.

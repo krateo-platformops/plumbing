@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	commonutil "helm.sh/helm/v4/pkg/chart/common/util"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
+
+	helmconfig "github.com/krateo-platformops/plumbing/helm"
 )
 
 // strictSchema forbids additional properties, which is the configuration that makes helm's own

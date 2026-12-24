@@ -3,12 +3,14 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -83,6 +85,129 @@ func (l *logs) reports(name string) []string {
 		}
 	}
 	return out
+}
+
+func TestEnvtest_LookupFailuresAreReportedOnEveryReadThatProducesAbsent(t *testing.T) {
+	e := &healEnv{retryEnv: newRetryEnv(t)}
+	e.url = serveFiles(t, healChart())
+	var gate denyGets
+	var l logs
+	cc, err := NewCachedClients(gate.wrap(e.hc.restConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc2, err := NewClient(gate.wrap(e.hc.restConfig), asCDC(), WithNamespace("default"), testCache(t), WithCachedClients(&cc), func(c *client) error { c.debugLog = l.logf; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hc2.Close() })
+	ctx := context.Background()
+
+	// Forbidden and NotFound make the target absent alike; only the first is reported.
+	cases := []struct {
+		name     string
+		code     int
+		wantReps int
+	}{{"forbidden", http.StatusForbidden, 1}, {"notfound", http.StatusNotFound, 0}}
+
+	t.Run("Reconcile step 4", func(t *testing.T) {
+		outcomes := map[string]string{}
+		for _, c := range cases {
+			rel := "obsrec" + c.name
+			e.install(t, rel, map[string]any{})
+			l.reset()
+			gate.set(rel+"-a", c.code, 0, 1)
+			res, rerr := hc2.Reconcile(ctx, rel, e.url, &helmconfig.UpgradeConfig{MaxHistory: 3, ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{}}})
+			gate.clear()
+			if got := l.reports(rel + "-a"); len(got) != c.wantReps || (c.wantReps == 1 && !strings.Contains(got[0], "Forbidden")) {
+				t.Errorf("%s: reports = %q, want %d", c.name, got, c.wantReps)
+			}
+			outcomes[c.name] = outcomeOf(res, rerr, rel)
+		}
+		if outcomes["forbidden"] != outcomes["notfound"] {
+			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		}
+	})
+
+	t.Run("failed-release heal", func(t *testing.T) {
+		outcomes := map[string]string{}
+		for _, c := range cases {
+			rel := "obsheal" + c.name
+			e.install(t, rel, map[string]any{})
+			if err := e.upgrade(rel, map[string]any{"k": "v2", "pre": "bad"}); err == nil {
+				t.Fatal("control: the pre-upgrade hook must fail")
+			}
+			l.reset()
+			gate.set(rel+"-a", c.code, 0, 2)
+			res, rerr := hc2.Reconcile(ctx, rel, e.url, &helmconfig.UpgradeConfig{MaxHistory: 3,
+				ActionConfig:   &helmconfig.ActionConfig{Values: map[string]any{"k": "v2", "pre": "bad"}},
+				BeforeRevision: func(context.Context) error { return errNotRecorded }})
+			gate.clear()
+			if res == nil || res.FailedReleaseHeal == nil {
+				t.Fatalf("%s: no heal: err=%v", c.name, rerr)
+			}
+			// Reconcile's step 4 and the heal each read the target: one report from each.
+			if got := l.reports(rel + "-a"); len(got) != 2*c.wantReps {
+				t.Errorf("%s: reports = %q, want %d (step 4 and the heal)", c.name, got, 2*c.wantReps)
+			}
+			h := res.FailedReleaseHeal
+			outcomes[c.name] = fmt.Sprintf("%s heal err=%v created=%d patched=%d", outcomeOf(res, rerr, rel), h.Err, h.Created, h.PatchedUpdated)
+		}
+		if outcomes["forbidden"] != outcomes["notfound"] {
+			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		}
+	})
+
+	// Upgrade of a failed, recorded release merges from the record; the read of the render's targets
+	// that adopts the live ones (fromBaseline) is the first GET of each.
+	t.Run("upgrade from a failed revision (baseline)", func(t *testing.T) {
+		outcomes := map[string]string{}
+		for _, c := range cases {
+			rel := "obsupg" + c.name
+			e.install(t, rel, map[string]any{})
+			if err := e.upgrade(rel, map[string]any{"k": "v2", "pre": "bad"}); err == nil {
+				t.Fatal("control: the pre-upgrade hook must fail")
+			}
+			l.reset()
+			gate.set(rel+"-a", c.code, 0, 1)
+			_, rerr := hc2.Upgrade(ctx, rel, e.url, &helmconfig.UpgradeConfig{MaxHistory: 3,
+				ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"k": "v2"}}})
+			gate.clear()
+			if got := l.reports(rel + "-a"); len(got) != c.wantReps {
+				t.Errorf("%s: reports = %q, want %d (err=%v)", c.name, got, c.wantReps, rerr)
+			}
+			outcomes[c.name] = strings.ReplaceAll("err:"+errString(rerr)+" a="+e.data(t, rel+"-a"), rel, "REL")
+		}
+		if outcomes["forbidden"] != outcomes["notfound"] {
+			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		}
+		t.Logf("upgrade outcome: %s", outcomes["forbidden"])
+	})
+
+	t.Run("failed-install retry", func(t *testing.T) {
+		url := serveFiles(t, leftoverChart())
+		outcomes := map[string]string{}
+		for _, c := range cases {
+			rel := "obsretry" + c.name
+			e.first(t, rel, url, map[string]any{"post": "bad"})
+			l.reset()
+			gate.set(rel+"-ok", c.code, 1, 1) // helm's own conflict check reads first
+			op, rerr := hc2.Install(ctx, rel, url, &helmconfig.InstallConfig{Namespace: "default", RetryFailed: true, MaxHistory: 3,
+				ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"edited": true, "k": "v2"}}})
+			gate.clear()
+			if got := l.reports(rel + "-ok"); len(got) != c.wantReps {
+				t.Errorf("%s: reports = %q, want %d (err=%v, log=%q)", c.name, got, c.wantReps, rerr, l.all())
+			}
+			s := "err:" + errString(rerr)
+			if op != nil && op.Release != nil {
+				s += " " + string(op.Release.Status)
+			}
+			outcomes[c.name] = strings.ReplaceAll(s, rel, "REL")
+		}
+		if outcomes["forbidden"] != outcomes["notfound"] {
+			t.Errorf("the decision changed with the error: forbidden %q, notfound %q", outcomes["forbidden"], outcomes["notfound"])
+		}
+	})
 }
 
 func errString(err error) string {

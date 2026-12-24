@@ -230,3 +230,57 @@ func (k *leaveOutKube) Build(r io.Reader, validate bool) (kube.ResourceList, err
 	}
 	return k.fullKube.Build(strings.NewReader(m), validate)
 }
+
+// filterUnservedDocs returns manifest without the documents whose API version the cluster does not
+// serve, and what those are ("group/version, Kind=..."). mapper only says which ones to ask server
+// about (see kindIsServed): an object is not forgotten because the discovery of its group failed for a
+// moment. behind is true when the server serves something mapper does not know. A document without a
+// readable head is kept.
+func filterUnservedDocs(manifest string, mapper apimeta.RESTMapper, server groupVersionLister) (kept string, dropped []string, behind bool, err error) {
+	var texts []string
+	for _, d := range manifestDocs(manifest, "") {
+		if strings.TrimSpace(d.text) == "" {
+			continue
+		}
+		if !d.gvk.Empty() {
+			_, merr := mapper.RESTMapping(d.gvk.GroupKind(), d.gvk.Version)
+			if merr != nil && !apimeta.IsNoMatchError(merr) {
+				return "", nil, false, fmt.Errorf("asking whether %s is served: %w", d.gvk, merr)
+			}
+			if merr != nil {
+				served, serr := kindIsServed(server, d.gvk)
+				if serr != nil {
+					return "", nil, false, serr
+				}
+				if !served {
+					dropped = append(dropped, d.gvk.String())
+					continue
+				}
+				behind = true
+			}
+		}
+		texts = append(texts, d.text)
+	}
+	if len(dropped) == 0 {
+		return manifest, nil, behind, nil
+	}
+	return strings.Join(texts, "\n---\n"), dropped, behind, nil
+}
+
+// servedManifest is filterUnservedDocs with ac's mapper and the API server. A shared mapper that turns
+// out to be behind is reset, so that the kinds it did not know can be built.
+func (c *client) servedManifest(ac *action.Configuration, manifest string) (string, []string, error) {
+	mapper, err := ac.RESTClientGetter.ToRESTMapper()
+	if err != nil {
+		return "", nil, fmt.Errorf("rest mapper: %w", err)
+	}
+	server, err := discovery.NewDiscoveryClientForConfig(c.restConfig)
+	if err != nil {
+		return "", nil, fmt.Errorf("discovery client: %w", err)
+	}
+	kept, dropped, behind, err := filterUnservedDocs(manifest, mapper, server)
+	if behind && c.cachedClients != nil {
+		c.cachedClients.mapper.Reset()
+	}
+	return kept, dropped, err
+}

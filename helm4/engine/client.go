@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,7 +16,6 @@ import (
 	"github.com/krateo-platformops/plumbing/helm/getter/cache"
 	"github.com/krateo-platformops/plumbing/helm4"
 	"github.com/krateo-platformops/plumbing/helm4/engine/tracer"
-	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
@@ -84,6 +84,10 @@ type client struct {
 	crdInformerCancel context.CancelFunc
 	// mappingRetryObserver is WithMappingRetryObserver's fn; nil observes nothing.
 	mappingRetryObserver func(ctx context.Context, r MappingRetry)
+	// dryRun is set only on the copy Reconcile makes for UpgradeConfig.WriteNothing
+	// (writeNothingClient): its restConfig sends every non-read request as a dry run, and this log
+	// collects the admission denials those dry runs met.
+	dryRun *dryRunLog
 	// reads is set only on the copy Reconcile makes for the part of a pass that finds out what to do.
 	reads *passReads
 }
@@ -325,10 +329,6 @@ func (c *client) Install(ctx context.Context, releaseName string, chartRef strin
 		cfg.ActionConfig = &helmconfig.ActionConfig{}
 	}
 
-	if cfg.RetryFailed {
-		return nil, notYet("InstallConfig.RetryFailed")
-	}
-
 	namespace := c.namespace
 	if cfg.Namespace != "" {
 		namespace = cfg.Namespace
@@ -455,10 +455,24 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 			}
 			upgradeClient.PostRenderer = c.checkedRender(cfg.PostRenderer, ac.KubeClient, cfg.ActionConfig)
 
+			// core-provider#640: the revision stores what this upgrade applied, not its render. A dry
+			// run writes no revision and applies nothing, so it gets no record; nor does a client that can
+			// only send dry runs (WriteNothing).
+			var record *upgradeRecord
+			if !isDryRun(upgradeClient.DryRunStrategy) && c.dryRun == nil {
+				var perr error
+				if record, perr = c.prepareUpgradeRecord(releaseName, c.namespace, ac); perr != nil {
+					return fmt.Errorf("upgrade failed: %w", perr)
+				}
+			}
+
 			ri, e := upgradeClient.RunWithContext(ctx, releaseName, chart, cfg.Values)
 			r, re := v1Release(ri)
 			if re != nil {
 				return errors.Join(e, re)
+			}
+			if record != nil {
+				record.finish(r)
 			}
 			if e != nil {
 				if operationInProgress(e) {
@@ -616,7 +630,12 @@ func (c *client) install(ctx context.Context, namespace, releaseName, chartRef s
 		}
 		return r, err
 	}
-	rel, err := run(ctx)
+	var rel *release.Release
+	if cfg.RetryFailed {
+		rel, err = c.retryInstall(ctx, installClient, run, namespace, cfg, actionConfig)
+	} else {
+		rel, err = run(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("install failed: %w", helm4.WrapApplyError(classifyTemplateExecution(err)))
 	}
