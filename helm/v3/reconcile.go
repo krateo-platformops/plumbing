@@ -98,7 +98,7 @@ var volatileTraceAnnotations = []string{traceparentAnnotation, tracestateAnnotat
 //     than reimplementing hook handling). Step 5 already converged the cluster,
 //     so this Upgrade is a near-no-op re-apply.
 //  8. If NOT changed, return Changed:false — no Releases write, no hooks.
-func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cfg *helmconfig.UpgradeConfig) (*helmconfig.ReconcileResult, error) {
+func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cfg *helmconfig.UpgradeConfig) (reported *helmconfig.ReconcileResult, err error) {
 	if cfg == nil {
 		cfg = &helmconfig.UpgradeConfig{}
 	}
@@ -227,6 +227,13 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 			liveTrace[key][ann] = v
 		}
 	}
+	// Whatever this pass returns below names what it found here: a write replaces the marks.
+	foreign := foreignObjects(target, liveObj, releaseName, c.namespace)
+	defer func() {
+		if reported != nil {
+			reported.Foreign = helmconfig.MergeForeign(reported.Foreign, foreign...)
+		}
+	}()
 
 	// 4.5. Neutralize the volatile trace-context stamps. The helm post-renderer stamps a FRESH
 	// krateo.io/traceparent — and krateo.io/tracestate when the trace carries vendor state — on
@@ -1618,6 +1625,7 @@ func foldOperation(r *helmconfig.ReconcileResult, op *helmconfig.OperationResult
 	sort.SliceStable(r.Objects, func(i, j int) bool { return verdictKey(r.Objects[i]) < verdictKey(r.Objects[j]) })
 	r.ObjectsComplete = r.ObjectsComplete && op.ObjectsComplete
 	r.ObjectsNotAttempted += op.ObjectsNotAttempted
+	r.Foreign = helmconfig.MergeForeign(r.Foreign, op.Foreign...)
 	r.HooksExcluded += op.HooksExcluded
 }
 

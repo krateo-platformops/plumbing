@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-25 — helm/v3: objects that another release owns are named (additive)**:
+  With `TakeOwnership`, Helm takes over an object that carries another release's ownership marks and says nothing (core-provider#1075). `OperationResult.Foreign` (install, upgrade, rollback) and `ReconcileResult.Foreign` now list such objects with the release the marks named before the write. Two releases that render the same object are both told: the one that takes it by its operation, the one that lost it by its next `Reconcile`. No extra request, and nothing is refused. The marks do not say whether the other release still exists; the caller asks. An object without both marks is nobody's and is not listed.
+
 - **2026-12-25 — kubeutil/dynamicwatch: a watch can be ended (additive)**:
   `Registry.Unwatch(ctx, gvk)`. A watch on a Kind whose CRD was deleted retried for the life of the process and logged an error each time (plumbing#240). `Unwatch` removes the informer from the cache; `EnsureWatch` registers the Kind anew when it comes back. The cache is shared: call it only when the Kind is gone or nobody else watches it. Nothing changes for a caller that doesn't use it.
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -149,7 +150,11 @@ type ReconcileResult struct {
 	// them. They hold Secret data: never log or serialize them (the field is excluded from JSON).
 	// On a pass that goes on to step 7, Reads reflects the merge's state before that Upgrade, which may
 	// still write; a caller that needs post-upgrade state must read it itself.
-	Reads          []ChildRead `json:"-"`
+	Reads []ChildRead `json:"-"`
+	// Foreign names the objects of the render that carried another release's ownership marks when this pass
+	// read them, before it wrote anything, sorted. Two releases that both render an object take it from each
+	// other on every pass, so each of them reports it. Nil on a pass that failed without a result.
+	Foreign        []ForeignObject
 	Changed        bool
 	Created        int
 	Deleted        int
@@ -520,6 +525,44 @@ type OperationResult struct {
 	// NotServed names the objects a Rollback with LeaveOutUnserved left out, as
 	// "group/version/Kind/namespace/name", sorted.
 	NotServed []string
+	// Foreign names the objects an Install, Upgrade or Rollback found under another release's ownership
+	// marks, sorted. With ActionConfig.TakeOwnership the operation has taken them over; see ForeignObject.
+	Foreign []ForeignObject
+}
+
+// ForeignObject is an object of the render that carried the ownership marks of another release
+// (meta.helm.sh/release-name and release-namespace) when it was read, before anything was written to it.
+// The marks do not say whether that release still exists: ask GetRelease. An object without marks, or with
+// only one of the two, is nobody's and is not listed.
+type ForeignObject struct {
+	Group, Version, Kind, Resource string
+	Namespace, Name                string
+	// ReleaseName and ReleaseNamespace are the other release.
+	ReleaseName, ReleaseNamespace string
+}
+
+// ForeignOwner is the release that annotations name as an object's owner, when it is another one than
+// release in namespace.
+func ForeignOwner(annotations map[string]string, release, namespace string) (name, ns string, foreign bool) {
+	name, ns = annotations["meta.helm.sh/release-name"], annotations["meta.helm.sh/release-namespace"]
+	return name, ns, name != "" && ns != "" && (name != release || ns != namespace)
+}
+
+// MergeForeign adds more to list, each object once (its first owner is kept), sorted by identity.
+func MergeForeign(list []ForeignObject, more ...ForeignObject) []ForeignObject {
+	id := func(o ForeignObject) string { return o.Group + "/" + o.Kind + "/" + o.Namespace + "/" + o.Name }
+	seen := map[string]bool{}
+	for _, o := range list {
+		seen[id(o)] = true
+	}
+	for _, o := range more {
+		if !seen[id(o)] {
+			seen[id(o)] = true
+			list = append(list, o)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return id(list[i]) < id(list[j]) })
+	return list
 }
 
 // Client is the interface that the rest of your app uses.
