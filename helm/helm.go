@@ -153,8 +153,12 @@ type ReconcileResult struct {
 	Reads []ChildRead `json:"-"`
 	// Foreign names the objects of the render that carried another release's ownership marks when this pass
 	// read them, before it wrote anything, sorted. Two releases that both render an object take it from each
-	// other on every pass, so each of them reports it. Nil on a pass that failed without a result.
-	Foreign        []ForeignObject
+	// other on every pass, so each of them reports it. Nil on a pass that failed without a result. It is
+	// complete for this pass's own reads only when ForeignUnread is 0.
+	Foreign []ForeignObject
+	// ForeignUnread counts the objects of the render whose owner this pass could not read: the GET failed with
+	// something else than NotFound.
+	ForeignUnread  int
 	Changed        bool
 	Created        int
 	Deleted        int
@@ -526,7 +530,9 @@ type OperationResult struct {
 	// "group/version/Kind/namespace/name", sorted.
 	NotServed []string
 	// Foreign names the objects an Install, Upgrade or Rollback found under another release's ownership
-	// marks, sorted. With ActionConfig.TakeOwnership the operation has taken them over; see ForeignObject.
+	// marks, sorted. With ActionConfig.TakeOwnership the operation has taken them over; see ForeignObject. An
+	// object that could not be read is not listed, so an empty list alone is no proof that nothing is shared.
+	// An Uninstall does not fill it, although it also deletes what another release has taken over since.
 	Foreign []ForeignObject
 }
 

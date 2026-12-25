@@ -4,12 +4,16 @@ package helm
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 )
 
 // Two releases that render one object take it from each other without a word (core-provider#1075). Each of them
@@ -54,6 +58,9 @@ func TestEnvtest_ForeignObjectsAreNamed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pass of %s: %v", release, err)
 		}
+		if res.ForeignUnread != 0 {
+			t.Errorf("pass of %s: %d objects not read, want 0", release, res.ForeignUnread)
+		}
 		return res
 	}
 
@@ -71,11 +78,33 @@ func TestEnvtest_ForeignObjectsAreNamed(t *testing.T) {
 
 	// The pass that upgrades replaces the marks: it still names what it found.
 	upgrade("second", "2")
-	res := pass("first", "3", false)
-	if res.DesiredStateChange == "" {
+	upgraded := pass("first", "3", false)
+	if upgraded.DesiredStateChange == "" {
 		t.Fatal("control: the pass did not upgrade")
 	}
-	check("a pass that upgrades", res.Foreign, sharedOf("second", "default"))
+	check("a pass that upgrades", upgraded.Foreign, sharedOf("second", "default"))
+
+	// An object that can't be read is counted: an empty list is then no answer.
+	upgrade("second", "3")
+	refusing, refused := *e.hc, 0
+	refusing.restConfig = rest.CopyConfig(e.hc.restConfig)
+	refusing.restConfig.Wrap(func(next http.RoundTripper) http.RoundTripper {
+		return rtFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/configmaps/shared") && refused == 0 {
+				refused++
+				return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{"Content-Type": {"application/json"}}, Request: r,
+					Body: io.NopCloser(strings.NewReader(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`))}, nil
+			}
+			return next.RoundTrip(r)
+		})
+	})
+	res, err := refusing.Reconcile(ctx, "first", url, &helmconfig.UpgradeConfig{ActionConfig: take("3")})
+	if err != nil || refused != 1 {
+		t.Fatalf("a pass with a refused read: %v (refused %d)", err, refused)
+	}
+	if res.ForeignUnread != 1 || len(res.Foreign) != 0 {
+		t.Errorf("a pass with a refused read: %d not read, foreign %+v; want 1 and none", res.ForeignUnread, res.Foreign)
+	}
 
 	// The same name in another namespace is another release.
 	cm, err := e.cs.CoreV1().ConfigMaps("default").Get(ctx, "shared", metav1.GetOptions{})

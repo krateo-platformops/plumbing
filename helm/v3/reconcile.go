@@ -204,6 +204,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	absent := make(map[string]bool, len(target))
 	liveTrace := make(map[string]map[string]string, len(target))
 	liveObj := make(map[string]runtime.Object, len(target))
+	foreignUnread := 0
 	for _, info := range target {
 		key := infoKey(info)
 		helper := resource.NewHelper(info.Client, info.Mapping)
@@ -212,6 +213,9 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 			// Treat any get failure (typically NotFound) as absent; the merge will
 			// create it and surface a real error if the create fails.
 			absent[key] = true
+			if !apierrors.IsNotFound(gerr) {
+				foreignUnread++
+			}
 			reportReadFailure(c.debugLog, key, gerr)
 			continue
 		}
@@ -231,7 +235,8 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	foreign := foreignObjects(target, liveObj, releaseName, c.namespace)
 	defer func() {
 		if reported != nil {
-			reported.Foreign = helmconfig.MergeForeign(reported.Foreign, foreign...)
+			reported.Foreign = helmconfig.MergeForeign(foreign, reported.Foreign...)
+			reported.ForeignUnread = foreignUnread
 		}
 	}()
 
