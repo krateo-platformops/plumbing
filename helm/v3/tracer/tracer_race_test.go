@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -33,8 +34,14 @@ func TestRequestsAtTheSameTime(t *testing.T) {
 	if got := len(tr.GetResources()); got != n {
 		t.Errorf("%d requests recorded, want %d", got, n)
 	}
-	entry := "--- HTTP Request ---\nMethod: PATCH\nURL: http://x/api/v1/namespaces/ns/secrets/s\nRequest Body: body\nResponse Status: 200 OK\nResponse Body: ok\n--------------------\n\n"
-	if out.String() != strings.Repeat(entry, n) {
-		t.Error("the written entries are mixed up")
+	entry := regexp.MustCompile(`^PATCH /api/v1/namespaces/ns/secrets/s 200 OK \(\d+ ms\)$`)
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != n {
+		t.Errorf("%d lines written, want %d", len(lines), n)
+	}
+	for _, l := range lines {
+		if !entry.MatchString(l) {
+			t.Fatalf("the written lines are mixed up: %q", l)
+		}
 	}
 }

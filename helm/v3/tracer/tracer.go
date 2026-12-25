@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Resource struct {
@@ -19,9 +20,10 @@ type Resource struct {
 	Namespace string `json:"namespace"`
 }
 
-// Tracer implements http.RoundTripper.  It prints each request and
-// response/error to t.OutFile.  WARNING: this may output sensitive information
-// including bearer tokens.
+// Tracer implements http.RoundTripper. It collects the resource each request
+// names (GetResources) and, when verbose, logs one line per request: method,
+// host, path, content type, status and duration, to the logger at DEBUG and,
+// when one is set, to the writer.
 //
 // Requests run at the same time: Helm sends the objects of one kind together.
 type Tracer struct {
@@ -70,23 +72,13 @@ func (t *Tracer) add(r Resource) {
 	t.resources = append(t.resources, r)
 }
 
-// RoundTrip implements the http.RoundTripper interface.
-// It dumps each request different from GET and its response using the context logger provided.
+// RoundTrip implements the http.RoundTripper interface. The request and the
+// response pass through untouched.
 func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 
-	reqBody := ""
-	if t.verbose && req.Body != nil { // We need to read the body to log it because t.RoundTripper.RoundTrip may consume it.
-		b, err := io.ReadAll(req.Body)
-		if err == nil {
-			reqBody = string(b)
-			// Reconstruct the Body since it was read.
-			req.Body = io.NopCloser(strings.NewReader(reqBody))
-		}
-	}
-
+	start := time.Now()
 	// Call the nested RoundTripper.
 	resp, err = t.RoundTripper.RoundTrip(req)
-	// If an error was returned, dump it to t.OutFile.
 	if err != nil {
 		return resp, err
 	}
@@ -130,38 +122,25 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 		}
 
 		if t.verbose {
-			respBody := ""
-			if resp.Body != nil {
-				b, err := io.ReadAll(resp.Body)
-				if err == nil {
-					respBody = string(b)
-					// Reconstruct the Body since it was read.
-					resp.Body = io.NopCloser(strings.NewReader(respBody))
-				}
-			}
-
 			log := t.logger
 			if log == nil {
 				log = slog.Default()
 			}
+			took := time.Since(start)
 			log.With(
 				"op", "http-tracer",
 				"method", req.Method,
-				"url", req.URL.String(),
+				"host", req.URL.Host,
+				"path", req.URL.Path,
 				"content-type", req.Header.Get("Content-Type"),
-				"content-length", req.Header.Get("Content-Length"),
-				"accept-encoding", req.Header.Get("Accept"),
-				"authorization", "redacted",
-				"requestBody", reqBody,
 				"responseStatus", resp.Status,
-				"responseBody", respBody,
+				"duration_ms", took.Milliseconds(),
 			).DebugContext(t.context, "HTTP Request traced")
 
 			if t.writer != nil {
 				t.mu.Lock()
 				defer t.mu.Unlock()
-				fmt.Fprintf(t.writer, "--- HTTP Request ---\nMethod: %s\nURL: %s\nRequest Body: %s\nResponse Status: %s\nResponse Body: %s\n--------------------\n\n",
-					req.Method, req.URL.String(), reqBody, resp.Status, respBody)
+				_, _ = fmt.Fprintf(t.writer, "%s %s %s (%d ms)\n", req.Method, req.URL.Path, resp.Status, took.Milliseconds())
 			}
 		}
 	}

@@ -89,6 +89,7 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 	// plumbing#332: as Reconcile, for server-owned metadata of a live object.
 	withoutServerOwnedMetadata(existsFrom(absent), current, target)
 	owned := ownedFieldMasks(current, target)
+	markCreated(target, absent, releaseName, c.namespace)
 	res, err := tw.UpdateThreeWayMerge(current, target, cfg.Force)
 	applyErr, abort := classifyApply(res, err)
 	if abort {
