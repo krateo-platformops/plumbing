@@ -7,6 +7,8 @@
 package dynamicwatch
 
 import (
+	"context"
+	"errors"
 	"sync"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,9 +51,8 @@ func NewRegistry(c cache.Cache) *Registry {
 // created), the underlying Watch call returns an error, which EnsureWatch propagates WITHOUT marking gvk
 // as watched — so the caller's next reconcile retries registration.
 //
-// There is no corresponding "unwatch": controller-runtime has no primitive to remove a source from a
-// running controller. A watch on a GVK that later stops being needed is harmless (its informer simply
-// idles) but is never released for the life of the process — an accepted tradeoff, not an oversight.
+// Call [Registry.Unwatch] when the Kind goes away, e.g. when its CRD is deleted: until then the watch
+// retries, and logs an error, for the life of the process.
 func (r *Registry) EnsureWatch(ctrl controller.Controller, gvk schema.GroupVersionKind, mapFunc handler.MapFunc, predicates ...predicate.Predicate) error {
 	return r.ensure(ctrl, watchKey{gvk: gvk}, mapFunc, predicates...)
 }
@@ -77,6 +78,34 @@ func (r *Registry) ensure(ctrl controller.Controller, key watchKey, mapFunc hand
 	}
 	r.watched[key] = struct{}{}
 	return nil
+}
+
+// Unwatch ends every watch this registry holds on gvk, full and metadata-only, and forgets it, so a later
+// EnsureWatch registers it anew. Without a watch on gvk it does nothing. After an error the watch it
+// belongs to is still registered, and a repeat tries again.
+//
+// It removes the informer from the CACHE, which everybody who uses that cache shares: another registry on
+// the same cache, or a controller built with For or Watches on the same Kind and object type, gets no more
+// events from it. Call it only when the Kind is gone or nobody else watches it. A read through the cache
+// starts a new informer.
+//
+// A watch registered on a controller that has not started yet isn't dropped by it: the controller starts
+// it with its other sources.
+func (r *Registry) Unwatch(ctx context.Context, gvk schema.GroupVersionKind) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var errs []error
+	for _, key := range []watchKey{{gvk: gvk}, {gvk: gvk, metadataOnly: true}} {
+		if _, ok := r.watched[key]; !ok {
+			continue
+		}
+		if err := r.cache.RemoveInformer(ctx, watchObject(key)); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		delete(r.watched, key)
+	}
+	return errors.Join(errs...)
 }
 
 // watchObject is the object whose type selects the informer: Unstructured for a full watch,

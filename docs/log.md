@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-25 — kubeutil/dynamicwatch: a watch can be ended (additive)**:
+  `Registry.Unwatch(ctx, gvk)`. A watch on a Kind whose CRD was deleted retried for the life of the process and logged an error each time (plumbing#240). `Unwatch` removes the informer from the cache; `EnsureWatch` registers the Kind anew when it comes back. The cache is shared: call it only when the Kind is gone or nobody else watches it. Nothing changes for a caller that doesn't use it.
+
 - **2026-12-25 — kubeutil/errortext: one short, uniform text for an error (additive)**:
   New package. `Wrap(err, Object{…}, "create")` gives an error whose text names the step, the object, the HTTP code, the reason and the fields the API server objected to; errors that aren't API errors are named by class (timeout, DNS, TLS, a chart template with its line, …). The text is at most 1024 bytes and the same for the same fault. `errors.Is`, `errors.As` and the `apierrors` predicates answer as for the original error. `With` adds fixed words, `New` makes an error of fixed words, `PublicStatus` does the same for a `metav1.Status`. Options: `WithPolicyTexts`, `WithPolicyHint`. `FullText` and `Diagnosis` return more only where a program calls them. `compositionrbac` uses the package for a refused Namespace patch.
 
