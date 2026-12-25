@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/krateo-platformops/plumbing/kubeutil/errortext"
 )
 
 type RBACInstaller struct {
@@ -276,7 +278,7 @@ func (r *RBACInstaller) applyNamespace(ctx context.Context, namespace *corev1.Na
 	}
 	res, err := cli.Patch(ctx, namespace.Name, types.MergePatchType, body, metav1.PatchOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to Patch Namespace: %w", err)
+		return nil, errortext.With(errortext.Wrap(err, errortext.Object{Kind: "Namespace", Name: namespace.Name}, "patch"), "failed to Patch Namespace")
 	}
 	namespace = &corev1.Namespace{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(res.Object, namespace); err != nil {

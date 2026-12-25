@@ -1,6 +1,7 @@
 package helm4
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +25,7 @@ type Client struct {
 	krateoGroups   []string
 	cache          *discoveryCache
 	driver         string
+	readyWait      context.Context // WithReadyWaitContext
 
 	logger atomic.Pointer[slog.Handler]
 }

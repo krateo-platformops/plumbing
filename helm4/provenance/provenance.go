@@ -3,8 +3,9 @@
 // Signatory.Verify, the check `helm pull --verify` runs. Helm 4 verifies from bytes, so unlike the
 // Helm 3 version nothing is written to a temporary directory.
 //
-// The root module's getter keeps its Helm 3 copy until the takeover is proven (core-provider#734,
-// P5.3); a consumer on plumbing/helm4 uses this package.
+// The engine (helm4/engine) does not use it yet: it fetches charts with the root module's getter
+// (plumbing/helm/getter), which verifies with Helm 3's copy of the same check. A consumer that fetches
+// charts itself uses this package.
 package provenance
 
 import (

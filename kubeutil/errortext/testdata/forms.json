@@ -1,0 +1,2122 @@
+[
+  {
+    "name": "update, status, form 1",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "update ConfigMap n/s failed: 422 Invalid; patch FieldValueInvalid (value not shown)"
+    ],
+    "notContains": [
+      "cannot unmarshal",
+      "7734210099",
+      "extra"
+    ]
+  },
+  {
+    "name": "update, status, form 2",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B64}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"Secret\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field Secret.stringData of type string",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B64}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"Secret\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field Secret.stringData of type string"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "update Secret n/s failed: 422 Invalid; patch FieldValueInvalid (value not shown)"
+    ],
+    "notContains": [
+      "cannot unmarshal"
+    ]
+  },
+  {
+    "name": "update, status, form 3",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"map[data:map[setting:{{A}}]]\": cannot restore slice from int64",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"map[data:map[setting:{{A}}]]\": cannot restore slice from int64"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "patch FieldValueInvalid (value not shown)"
+    ],
+    "notContains": [
+      "cannot restore"
+    ]
+  },
+  {
+    "name": "apply, short, form 1",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "apply",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "failed to create typed patch object (/ssa; /v1, Kind=Secret): .data.setting: expected string, got &value.valueUnstructured{Value:{{A}}}",
+      "code": 500
+    },
+    "class": "short",
+    "control": true,
+    "contains": [
+      "apply Secret n/s failed: 500 (its text is not shown here)"
+    ],
+    "notContains": [
+      "expected string",
+      "valueUnstructured",
+      "InternalError",
+      "500 Internal"
+    ]
+  },
+  {
+    "name": "apply, known, form 1",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "apply",
+    "text": "failed to create typed patch object (/ssa; /v1, Kind=Secret): .data.setting: expected string, got &value.valueUnstructured{Value:{{A}}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "failed: an API validation error; its text is not shown here"
+    ]
+  },
+  {
+    "name": "create, status, form 1",
+    "object": {
+      "group": "et.example.test",
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget.et.example.test \"w\" is invalid: spec.setting: Invalid value: \"{{A}}\": spec.setting in body should match '^[a-z]+$'",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "spec.setting",
+            "message": "Invalid value: \"{{A}}\": spec.setting in body should match '^[a-z]+$'"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create Widget n/w failed: 422 Invalid; spec.setting FieldValueInvalid (value not shown; rule: should match '^[a-z]+$')"
+    ]
+  },
+  {
+    "name": "create, status, form 2",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "ConfigMap \"s\" is invalid: data[{{A}} x]: Invalid value: \"{{A}} x\": a valid config key must consist of alphanumeric characters, '-', '_' or '.' (e.g. 'key.name',  or 'KEY_NAME',  or 'key-name', regex used for validation is '[-._a-zA-Z0-9]+')",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "data[{{A}} x]",
+            "message": "Invalid value: \"{{A}} x\": a valid config key must consist of alphanumeric characters, '-', '_' or '.' (e.g. 'key.name',  or 'KEY_NAME',  or 'key-name', regex used for validation is '[-._a-zA-Z0-9]+')"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create ConfigMap n/s failed: 422 Invalid; data FieldValueInvalid (value not shown; rule: a valid config key must consist of alphanumeric characters, '-', '_' or '.'"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "update, status, form 4",
+    "object": {
+      "group": "batch",
+      "kind": "Job",
+      "namespace": "n",
+      "name": "j"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Job.batch \"j\" is invalid: spec.template: Invalid value: core.PodTemplateSpec{ObjectMeta:v1.ObjectMeta{Labels:map[string]string{\"x\":\"{{A}}\"}}}: field is immutable",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "spec.template",
+            "message": "Invalid value: core.PodTemplateSpec{ObjectMeta:v1.ObjectMeta{Labels:map[string]string{\"x\":\"{{A}}\"}}}: field is immutable"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.template FieldValueInvalid (value not shown; rule: field is immutable)"
+    ],
+    "notContains": [
+      "PodTemplateSpec"
+    ]
+  },
+  {
+    "name": "update, status, form 5",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string"
+          }
+        ]
+      }
+    },
+    "wrap": [
+      "helm"
+    ],
+    "class": "status",
+    "control": true,
+    "contains": [
+      "update ConfigMap n/s failed: 422 Invalid; patch FieldValueInvalid (value not shown)"
+    ]
+  },
+  {
+    "name": "update, short, form 1",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string"
+          }
+        ]
+      }
+    },
+    "wrap": [
+      "join"
+    ],
+    "class": "short",
+    "control": true,
+    "contains": [
+      "update ConfigMap n/s failed: 422 Invalid; patch FieldValueInvalid (value not shown)",
+      "; further errors are not shown here"
+    ]
+  },
+  {
+    "name": "update, ours, form 1",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string"
+          }
+        ]
+      }
+    },
+    "wrap": [
+      "ours",
+      "helm"
+    ],
+    "class": "ours",
+    "control": false,
+    "contains": [
+      "update ConfigMap n/s failed: 422 Invalid; patch FieldValueInvalid (value not shown)"
+    ]
+  },
+  {
+    "name": "update, known, form 1",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": " \"\" is invalid: patch: Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string",
+      "reason": "Invalid",
+      "code": 422,
+      "details": {
+        "uid": "{{C}}",
+        "causes": [
+          {
+            "reason": "FieldValueInvalid",
+            "field": "patch",
+            "message": "Invalid value: \"{\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"other\\\":\\\"{{B}}\\\",\\\"setting\\\":7734210099},\\\"kind\\\":\\\"ConfigMap\\\",\\\"metadata\\\":{\\\"name\\\":\\\"p\\\",\\\"uid\\\":\\\"49ee3e1d\\\"},\\\"extra\\\":\\\"{{A}}\\\"}\": json: cannot unmarshal number into Go struct field ConfigMap.data of type string"
+          }
+        ]
+      }
+    },
+    "wrap": [
+      "verb"
+    ],
+    "class": "known",
+    "control": true,
+    "contains": [
+      "failed: an API validation error; its text is not shown here"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 1",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "reconcile: rendering target (dry-run): upgrade failed: the chart's templates failed on these values: execution error at (q/templates/o.yaml:1:3): bad setting {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at q/templates/o.yaml:1; its text is not shown here"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 2",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: the chart's templates failed on these values: template: q/templates/o.yaml:6:15: executing \"q/templates/o.yaml\" at <mustFromJson .Values.setting>: error calling mustFromJson: invalid character '{{A}}' looking for beginning of value",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at q/templates/o.yaml:6"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 3",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "install failed: the chart's templates failed on these values: template: q/templates/o.yaml:6:22: executing \"q/templates/o.yaml\" at <.Values.setting.x>: can't evaluate field x in type interface {} {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at q/templates/o.yaml:6"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 4",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: YAML parse error on q/templates/o.yaml: error converting YAML to JSON: yaml: line 7: found unexpected end of stream {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at q/templates/o.yaml; its text is not shown here"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 5",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "chart values do not satisfy the chart's values.schema.json: chart \"q\": - at '/setting': '{{A}}' does not match pattern '^[a-z]+$'",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "values do not satisfy its values.schema.json"
+    ]
+  },
+  {
+    "name": "reconcile, short, form 1",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "install failed: 1 error occurred:\n\t* Secret in version \"v1\" cannot be handled as a Secret: json: cannot unmarshal number into Go struct field Secret.stringData of type string {{A}}\n\n",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "reconcile Composition n/c failed: *errors.errorString (its text is not shown here)"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 6",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "reconcile: install failed: 2 errors occurred:\n\t* first {{A}}\n\t* execution error at (q/templates/two.yaml:9:1): {{B}}\n\n",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at q/templates/two.yaml:9"
+    ]
+  },
+  {
+    "name": "create, status, form 3",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Secret in version \"v1\" cannot be handled as a Secret: json: cannot unmarshal number into Go struct field Secret.data of type []uint8 {{A}}",
+      "code": 400,
+      "reason": "BadRequest"
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create Secret n/s failed: 400 BadRequest"
+    ],
+    "notContains": [
+      "cannot be handled"
+    ]
+  },
+  {
+    "name": "create, status, form 4",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget.et.example.test \"w\" is invalid: [spec.setting: Invalid value: \"integer\": spec.setting in body must be of type string: \"integer\", <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation] {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "w",
+        "group": "et.example.test",
+        "kind": "Widget",
+        "causes": [
+          {
+            "message": "Invalid value: \"integer\": spec.setting in body must be of type string: \"integer\"",
+            "reason": "FieldValueTypeInvalid",
+            "field": "spec.setting"
+          },
+          {
+            "message": "Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation",
+            "reason": "FieldValueInvalid",
+            "field": "<nil>"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.setting FieldValueTypeInvalid (value not shown; rule: must be of type string: \"integer\")"
+    ],
+    "notContains": [
+      "some validation rules",
+      "<nil>"
+    ]
+  },
+  {
+    "name": "create, status, form 5",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget in version \"v1\" cannot be handled as a Widget: strict decoding error: unknown field \"spec.{{A}}\"",
+      "code": 400,
+      "reason": "BadRequest"
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create Widget n/w failed: 400 BadRequest"
+    ],
+    "notContains": [
+      "strict decoding"
+    ]
+  },
+  {
+    "name": "patch, status, form 1",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "patch",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "the body of the request was in an unknown format - accepted media types include: application/json-patch+json, application/merge-patch+json, application/apply-patch+yaml",
+      "code": 415,
+      "reason": "UnsupportedMediaType"
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "patch Widget n/w failed: 415 UnsupportedMediaType"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "create, status, form 6",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Secret \"s\" is invalid: data[.dockerconfigjson]: Invalid value: \"<secret contents redacted>\": unexpected end of JSON input {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "s",
+        "kind": "Secret",
+        "causes": [
+          {
+            "message": "Invalid value: \"<secret contents redacted>\": unexpected end of JSON input",
+            "reason": "FieldValueInvalid",
+            "field": "data[.dockerconfigjson]"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create Secret n/s failed: 422 Invalid; data FieldValueInvalid (value not shown)"
+    ],
+    "notContains": [
+      "unexpected end"
+    ]
+  },
+  {
+    "name": "update, status, form 6",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Secret \"s\" is invalid: data: Forbidden: field is immutable when `immutable` is set {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "s",
+        "kind": "Secret",
+        "causes": [
+          {
+            "message": "Forbidden: field is immutable when `immutable` is set",
+            "reason": "FieldValueForbidden",
+            "field": "data"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "update Secret n/s failed: 422 Invalid; data FieldValueForbidden (value not shown)"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "create, status, form 7",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Secret \"s\" is invalid: data: Too long: may not be more than 1048576 bytes {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "s",
+        "kind": "Secret",
+        "causes": [
+          {
+            "message": "Too long: may not be more than 1048576 bytes",
+            "reason": "FieldValueTooLong",
+            "field": "data"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create Secret n/s failed: 422 Invalid; data FieldValueTooLong (value not shown)"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "patch, status, form 2",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "patch",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "\"\" is invalid: patch: Invalid value: \"{\\\"data\\\":{\\\"k\\\":\\\"{{B64}}\\\"}}\": json: cannot unmarshal number into Go struct field Secret.data of type []uint8 {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "causes": [
+          {
+            "message": "Invalid value: \"{\\\"data\\\":{\\\"k\\\":\\\"{{B64}}\\\"}}\": json: cannot unmarshal number into Go struct field Secret.data of type []uint8",
+            "reason": "FieldValueInvalid",
+            "field": "patch"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "patch Secret n/s failed: 422 Invalid"
+    ],
+    "notContains": [
+      "cannot unmarshal"
+    ]
+  },
+  {
+    "name": "update, status, form 7",
+    "object": {
+      "kind": "Job",
+      "namespace": "n",
+      "name": "j",
+      "group": "batch"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Job.batch \"j\" is invalid: spec.template.spec: Invalid value: {\"Containers\":[{\"Env\":[{\"Name\":\"E\",\"Value\":\"{{A}}\"}]}]}: field is immutable",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "j",
+        "group": "batch",
+        "kind": "Job",
+        "causes": [
+          {
+            "message": "Invalid value: {\"Containers\":[{\"Env\":[{\"Name\":\"E\",\"Value\":\"{{A}}\"}]}]}: field is immutable",
+            "reason": "FieldValueInvalid",
+            "field": "spec.template.spec"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.template.spec FieldValueInvalid (value not shown; rule: field is immutable)"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "create, status, form 8",
+    "object": {
+      "kind": "Deployment",
+      "namespace": "n",
+      "name": "d",
+      "group": "apps"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Deployment.apps \"d\" is invalid: spec.replicas: Invalid value: -1: must be greater than or equal to 0 {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "d",
+        "group": "apps",
+        "kind": "Deployment",
+        "causes": [
+          {
+            "message": "Invalid value: -1: must be greater than or equal to 0",
+            "reason": "FieldValueInvalid",
+            "field": "spec.replicas"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.replicas FieldValueInvalid (value not shown; rule: must be greater than or equal to 0)"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "create, status, form 9",
+    "object": {
+      "kind": "Deployment",
+      "namespace": "n",
+      "name": "d",
+      "group": "apps"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Deployment.apps \"d\" is invalid: spec.template.metadata.labels: Invalid value: {\"app\":\"{{A}}\"}: `selector` does not match template `labels`",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "d",
+        "group": "apps",
+        "kind": "Deployment",
+        "causes": [
+          {
+            "message": "Invalid value: {\"app\":\"{{A}}\"}: `selector` does not match template `labels`",
+            "reason": "FieldValueInvalid",
+            "field": "spec.template.metadata.labels"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.template.metadata.labels FieldValueInvalid (value not shown; rule: `selector` does not match template `labels`)"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "create, status, form 10",
+    "object": {
+      "kind": "Deployment",
+      "namespace": "n",
+      "name": "d",
+      "group": "apps"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Deployment.apps \"d\" is invalid: spec.template.spec.containers[0].name: Invalid value: \"{{A}}\": a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-', and must start and end with an alphanumeric character (e.g. 'my-name',  or '123-abc', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?')",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "d",
+        "group": "apps",
+        "kind": "Deployment",
+        "causes": [
+          {
+            "message": "Invalid value: \"{{A}}\": a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-', and must start and end with an alphanumeric character (e.g. 'my-name',  or '123-abc', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?')",
+            "reason": "FieldValueInvalid",
+            "field": "spec.template.spec.containers[0].name"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.template.spec.containers[0].name FieldValueInvalid (value not shown; rule: a lowercase RFC 1123 label"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "create, status, form 11",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget.et.example.test \"w\" is invalid: [spec.mode: Unsupported value: \"{{A}}\": supported values: \"alpha\", \"beta\", <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation]",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "w",
+        "group": "et.example.test",
+        "kind": "Widget",
+        "causes": [
+          {
+            "message": "Unsupported value: \"{{A}}\": supported values: \"alpha\", \"beta\"",
+            "reason": "FieldValueNotSupported",
+            "field": "spec.mode"
+          },
+          {
+            "message": "Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation",
+            "reason": "FieldValueInvalid",
+            "field": "<nil>"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.mode FieldValueNotSupported (value not shown; rule: supported values: \"alpha\", \"beta\")"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "update, status, form 8",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget.et.example.test \"w\" is invalid: [spec.short: Too long: may not be more than 5 bytes, <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation] {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "w",
+        "group": "et.example.test",
+        "kind": "Widget",
+        "causes": [
+          {
+            "message": "Too long: may not be more than 5 bytes",
+            "reason": "FieldValueTooLong",
+            "field": "spec.short"
+          },
+          {
+            "message": "Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation",
+            "reason": "FieldValueInvalid",
+            "field": "<nil>"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.short FieldValueTooLong (value not shown; rule: Too long: may not be more than 5 bytes)"
+    ],
+    "notContains": [
+      "<nil>"
+    ]
+  },
+  {
+    "name": "create, status, form 12",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget.et.example.test \"w\" is invalid: spec.plain: Invalid value: \"bad{{A}}\": plain rule failed",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "w",
+        "group": "et.example.test",
+        "kind": "Widget",
+        "causes": [
+          {
+            "message": "Invalid value: \"bad{{A}}\": plain rule failed",
+            "reason": "FieldValueInvalid",
+            "field": "spec.plain"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.plain FieldValueInvalid (value not shown)"
+    ],
+    "notContains": [
+      "plain rule",
+      "rule:"
+    ]
+  },
+  {
+    "name": "create, status, form 13",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Widget.et.example.test \"w\" is invalid: spec.setting: Invalid value: \"bad{{A}}\": setting bad{{A}} is rejected",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "w",
+        "group": "et.example.test",
+        "kind": "Widget",
+        "causes": [
+          {
+            "message": "Invalid value: \"bad{{A}}\": setting bad{{A}} is rejected",
+            "reason": "FieldValueInvalid",
+            "field": "spec.setting"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.setting FieldValueInvalid (value not shown)"
+    ],
+    "notContains": [
+      "is rejected",
+      "rule:"
+    ]
+  },
+  {
+    "name": "create, status, form 14",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "configmaps \"c\" is forbidden: ValidatingAdmissionPolicy 'et-fixed' with binding 'et-fixed-binding' denied request: policy et-fixed refuses this ConfigMap {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "c",
+        "kind": "configmaps",
+        "causes": [
+          {
+            "message": "ValidatingAdmissionPolicy 'et-fixed' with binding 'et-fixed-binding' denied request: policy et-fixed refuses this ConfigMap {{A}}"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create ConfigMap n/c failed: 422 Invalid; Refused by policy et-fixed; its text is not shown here."
+    ],
+    "notContains": [
+      "refuses this"
+    ]
+  },
+  {
+    "name": "create, status, form 15",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "configmaps \"c\" is forbidden: ValidatingAdmissionPolicy 'et-expr' with binding 'et-expr-binding' denied request: value {{A}} is not allowed",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "c",
+        "kind": "configmaps",
+        "causes": [
+          {
+            "message": "ValidatingAdmissionPolicy 'et-expr' with binding 'et-expr-binding' denied request: value {{A}} is not allowed"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "Refused by policy et-expr; its text is not shown here."
+    ],
+    "notContains": [
+      "is not allowed"
+    ]
+  },
+  {
+    "name": "update, status, form 9",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "admission webhook \"et.hook.example.test\" denied the request: hook text refused value {{A}}",
+      "code": 403,
+      "reason": "Forbidden"
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "update ConfigMap n/c failed: 403 Forbidden; Refused by policy et.hook.example.test; its text is not shown here."
+    ],
+    "notContains": [
+      "hook text"
+    ]
+  },
+  {
+    "name": "update, status, form 10",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "update",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Operation cannot be fulfilled on secrets \"s\": the object has been modified; please apply your changes to the latest version and try again",
+      "code": 409,
+      "reason": "Conflict",
+      "details": {
+        "name": "s",
+        "kind": "secrets"
+      }
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "update Secret n/s failed: 409 Conflict"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "apply, status, form 1",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "apply",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Apply failed with 1 conflict: conflict with \"manager-a\": .data.{{A}}",
+      "code": 409,
+      "reason": "Conflict",
+      "details": {
+        "causes": [
+          {
+            "message": "conflict with \"manager-a\"",
+            "reason": "FieldManagerConflict",
+            "field": ".data.{{A}}"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "apply ConfigMap n/c failed: 409 Conflict; data FieldManagerConflict (value not shown)"
+    ],
+    "notContains": [
+      "manager-a"
+    ]
+  },
+  {
+    "name": "apply, status, form 2",
+    "object": {
+      "kind": "Widget",
+      "namespace": "n",
+      "name": "w",
+      "group": "et.example.test"
+    },
+    "step": "apply",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Apply failed with 2 conflicts: conflict with \"manager-a\": .spec.setting; conflict with \"manager-a\": .spec.settings.{{A}}",
+      "code": 409,
+      "reason": "Conflict",
+      "details": {
+        "causes": [
+          {
+            "message": "conflict with \"manager-a\"",
+            "reason": "FieldManagerConflict",
+            "field": ".spec.setting"
+          },
+          {
+            "message": "conflict with \"manager-a\"",
+            "reason": "FieldManagerConflict",
+            "field": ".spec.settings.{{A}}"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "spec.setting FieldManagerConflict (value not shown)",
+      "spec.settings FieldManagerConflict (value not shown)"
+    ],
+    "notContains": [
+      "manager-a"
+    ]
+  },
+  {
+    "name": "create, status, form 16",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "secrets \"s\" already exists",
+      "code": 409,
+      "reason": "AlreadyExists",
+      "details": {
+        "name": "s",
+        "kind": "secrets"
+      }
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "create Secret n/s failed: 409 AlreadyExists"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "get, status, form 1",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "secrets \"{{A}}\" not found",
+      "code": 404,
+      "reason": "NotFound",
+      "details": {
+        "name": "{{A}}",
+        "kind": "secrets"
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "get Secret n/s failed: 404 NotFound"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "get, status, form 2",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "secrets \"s\" is forbidden: User \"system:serviceaccount:{{A}}:nobody\" cannot get resource \"secrets\" in API group \"\" in the namespace \"{{A}}\"",
+      "code": 403,
+      "reason": "Forbidden",
+      "details": {
+        "name": "s",
+        "kind": "secrets"
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "get Secret n/s failed: 403 Forbidden"
+    ],
+    "notContains": [
+      "serviceaccount",
+      "cannot get"
+    ]
+  },
+  {
+    "name": "get, status, form 3",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Unauthorized",
+      "code": 401,
+      "reason": "Unauthorized"
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "get Secret n/s failed: 401 Unauthorized"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "get, status, form 4",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "the server has asked for the client to provide credentials",
+      "code": 401,
+      "reason": "Unauthorized",
+      "details": {
+        "causes": [
+          {
+            "message": "unknown",
+            "reason": "UnexpectedServerResponse"
+          }
+        ]
+      }
+    },
+    "wrap": [
+      "helm"
+    ],
+    "class": "status",
+    "control": false,
+    "contains": [
+      "get Secret n/s failed: 401 Unauthorized"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "get, short, form 1",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "Get \"https://127.0.0.1:1/api/v1/namespaces/et/secrets/{{A}}?timeout=10s\": dial tcp 127.0.0.1:1: connect: connection refused",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 2",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "Get \"https://{{A}}.invalid/api/v1/namespaces/et/secrets/x?timeout=20s\": dial tcp: lookup {{A}}.invalid on 127.0.0.53:53: no such host",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 3",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "Get \"https://127.0.0.1:9443/api/v1/namespaces/et/secrets/{{A}}?timeout=10s\": tls: failed to verify certificate: x509: certificate is valid for 172.18.0.1, not 127.0.0.1",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 4",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "client rate limiter Wait returned an error: context deadline exceeded {{A}}",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 5",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "json: cannot unmarshal object into Go struct field AuthInfo.users.user.token of type string {{A}}",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 6",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "illegal base64 data at input byte 4 {{A}}",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 7",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "unable to load root certificates: unable to parse bytes as PEM block {{A}}",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 8",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "parse \"http://{{A}} ://bad host\": invalid character \" \" in host name",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 9",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "invalid configuration: [context was not found for specified context: {{A}}, cluster has no server defined]",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, short, form 10",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "yaml: line 3: found unexpected end of stream {{A}}",
+    "class": "short",
+    "control": true,
+    "contains": [
+      "(its text is not shown here)"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "get, known, form 1",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "get",
+    "text": "patch:\\ndata:\\n  k: {{A}}\\n\\nconflicts with changes made from original to current:\\ndata:\\n  k: {{B}}\\n\\n",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "failed: an API validation error; its text is not shown here"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 7",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: execution error at (et/templates/a.yaml:1:3): chart refused {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at et/templates/a.yaml:1"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 8",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "install failed: execution error at (et/templates/a.yaml:1:3): v is required, other is {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at et/templates/a.yaml:1"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 9",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "install failed: parse error at (et/templates/a.yaml:3): missing value for if {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at et/templates/a.yaml:3"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 10",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: template: et/templates/a.yaml:2:3: executing \"et/templates/a.yaml\" at <include \"nope\" .>: error calling include: template: no template \"nope\" associated with template \"gotpl\" {{A}}",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "chart template failed at et/templates/a.yaml:2"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 11",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: cannot patch \"hs\" with kind Secret:  \"\" is invalid: patch: Invalid value: \"{\\\"data\\\":{\\\"k\\\":\\\"{{A}}\\\"}}\": illegal base64 data at input byte 4",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "a patch of an object of kind Secret was refused"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 12",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: cannot patch \"hs\" with kind Secret: Secret \"hs\" is invalid: [type: Invalid value: \"{{A}}\": field is immutable, data[.dockerconfigjson]: Required value]",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "a patch of an object of kind Secret was refused"
+    ],
+    "notContains": [
+      "{{A}}"
+    ]
+  },
+  {
+    "name": "reconcile, short, form 2",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Secret \"hs\" is invalid: data[.dockerconfigjson]: Required value {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "name": "hs",
+        "kind": "Secret",
+        "causes": [
+          {
+            "message": "Required value",
+            "reason": "FieldValueRequired",
+            "field": "data[.dockerconfigjson]"
+          }
+        ]
+      }
+    },
+    "wrap": [
+      "join",
+      "helm"
+    ],
+    "class": "short",
+    "control": true,
+    "contains": [
+      "422 Invalid",
+      "; further errors are not shown here"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "apply, short, form 2",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "apply",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "failed to create typed patch object (n/c; /v1, Kind=ConfigMap): .{{A}}: field not declared in schema",
+      "code": 500
+    },
+    "class": "short",
+    "control": true,
+    "contains": [
+      "apply ConfigMap n/c failed: 500 (its text is not shown here)"
+    ],
+    "notContains": [
+      "not declared",
+      "typed patch"
+    ]
+  },
+  {
+    "name": "apply, short, form 3",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "apply",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "failed to convert new object (n/c; /v1, Kind=ConfigMap) to proper version: illegal base64 data at input byte 4 {{A}}",
+      "code": 500
+    },
+    "wrap": [
+      "helm"
+    ],
+    "class": "short",
+    "control": true,
+    "contains": [
+      "apply ConfigMap n/c failed: 500 (its text is not shown here)"
+    ],
+    "notContains": [
+      "base64"
+    ]
+  },
+  {
+    "name": "create, status, form 17",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "create",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "admission webhook \"x\" says {{A}}",
+      "code": 422,
+      "reason": "Invalid",
+      "details": {
+        "causes": [
+          {
+            "reason": "{{A}}",
+            "field": "data",
+            "message": "{{A}}"
+          }
+        ]
+      }
+    },
+    "class": "status",
+    "control": true,
+    "contains": [
+      "create ConfigMap n/c failed: 422 Invalid"
+    ],
+    "notContains": []
+  },
+  {
+    "name": "reconcile, known, form 13",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "upgrade failed: cannot find chart: more text: Unsupported value: \"{{A}}\": supported values: \"alpha\"",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "reconcile Composition n/c failed: an API validation error"
+    ],
+    "notContains": [
+      "alpha"
+    ]
+  },
+  {
+    "name": "patch, status, form 3",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "patch",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "the server rejected our request due to an error in our request",
+      "code": 422,
+      "reason": "Invalid"
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "patch ConfigMap n/c failed: 422 Invalid"
+    ],
+    "notContains": [
+      "rejected our request"
+    ]
+  },
+  {
+    "name": "patch, status, form 4",
+    "object": {
+      "kind": "Secret",
+      "namespace": "n",
+      "name": "s"
+    },
+    "step": "patch",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "the server rejected our request due to an error in our request",
+      "code": 422,
+      "reason": "Invalid"
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "patch Secret n/s failed: 422 Invalid"
+    ],
+    "notContains": [
+      "rejected our request"
+    ]
+  },
+  {
+    "name": "patch, status, form 5",
+    "object": {
+      "kind": "ConfigMap",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "patch",
+    "status": {
+      "kind": "Status",
+      "apiVersion": "v1",
+      "metadata": {
+        "resourceVersion": "{{C}}"
+      },
+      "status": "Failure",
+      "message": "Operation cannot be fulfilled on configmaps \"c\": the object has been modified; please apply your changes to the latest version and try again",
+      "code": 409,
+      "reason": "Conflict",
+      "details": {
+        "name": "c",
+        "kind": "configmaps"
+      }
+    },
+    "class": "status",
+    "control": false,
+    "contains": [
+      "patch ConfigMap n/c failed: 409 Conflict"
+    ],
+    "notContains": [
+      "modified"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 14",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "Error: values don't meet the specifications of the schema(s) in the following chart(s):\nq:\n- at '/setting': '{{A}}' does not match pattern '^[a-z]+$'\n",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "values do not satisfy its values.schema.json"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 15",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "Error: values don't meet the specifications of the schema(s) in the following chart(s):\nq:\n- at '/url': '{{A}} :// %%' is not valid uri: parse \"{{A}} :// %%\": first path segment in URL cannot contain colon\n",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "values do not satisfy its values.schema.json"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 16",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "Error: values don't meet the specifications of the schema(s) in the following chart(s):\nq:\n- at '/closed': additional properties '{{A}}' not allowed\n",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "values do not satisfy its values.schema.json"
+    ]
+  },
+  {
+    "name": "reconcile, known, form 17",
+    "object": {
+      "kind": "Composition",
+      "namespace": "n",
+      "name": "c"
+    },
+    "step": "reconcile",
+    "text": "Error: values don't meet the specifications of the schema(s) in the following chart(s):\nq:\n- at '/names': invalid propertyName '{{A}}'\n  - at '': '{{A}}' does not match pattern '^[a-z]+$'\n",
+    "class": "known",
+    "control": true,
+    "contains": [
+      "values do not satisfy its values.schema.json"
+    ]
+  }
+]
