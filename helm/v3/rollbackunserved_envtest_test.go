@@ -174,23 +174,7 @@ func TestEnvtest_RollbackNeedsAnAnswerAboutEveryGroup(t *testing.T) {
 	if _, err := hc.Upgrade(ctx, "agg", url, &helmconfig.UpgradeConfig{ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"k": "w"}}}); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	service := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService",
-		"metadata": map[string]any{"name": "v1.down.krateo.io"},
-		"spec": map[string]any{"group": "down.krateo.io", "version": "v1", "groupPriorityMinimum": int64(1000), "versionPriority": int64(10),
-			"insecureSkipTLSVerify": true, "service": map[string]any{"name": "none", "namespace": "default"}},
-	}}
-	services := dynamic.NewForConfigOrDie(hc.restConfig).Resource(schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"})
-	if _, err := services.Create(ctx, service, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	disco := kubernetes.NewForConfigOrDie(hc.restConfig).Discovery()
-	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
-		_, err := disco.ServerResourcesForGroupVersion("down.krateo.io/v1")
-		return apierrors.IsServiceUnavailable(err), nil
-	}); err != nil {
-		t.Fatalf("the aggregated API never answered 503: %v", err)
-	}
+	apiDown(t, hc)
 	store, err := hc.conditionalReleases()
 	if err != nil {
 		t.Fatal(err)
@@ -210,5 +194,74 @@ func TestEnvtest_RollbackNeedsAnAnswerAboutEveryGroup(t *testing.T) {
 	}
 	if last, err := store.Last("agg"); err != nil || last.Version != 2 {
 		t.Errorf("the latest revision is %+v (%v), want 2: nothing may be written", last, err)
+	}
+}
+
+// apiDown registers an aggregated API, down.krateo.io/v1, whose server does not exist.
+func apiDown(t *testing.T, hc *client) {
+	t.Helper()
+	ctx := context.Background()
+	service := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService",
+		"metadata": map[string]any{"name": "v1.down.krateo.io"},
+		"spec": map[string]any{"group": "down.krateo.io", "version": "v1", "groupPriorityMinimum": int64(1000), "versionPriority": int64(10),
+			"insecureSkipTLSVerify": true, "service": map[string]any{"name": "none", "namespace": "default"}},
+	}}
+	services := dynamic.NewForConfigOrDie(hc.restConfig).Resource(schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"})
+	if _, err := services.Create(ctx, service, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	disco := kubernetes.NewForConfigOrDie(hc.restConfig).Discovery()
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
+		_, err := disco.ServerResourcesForGroupVersion("down.krateo.io/v1")
+		return apierrors.IsServiceUnavailable(err), nil
+	}); err != nil {
+		t.Fatalf("the aggregated API never answered 503: %v", err)
+	}
+}
+
+// The same for the repair of the stored manifest before a pass: what it drops, the release forgets.
+func TestEnvtest_ReconcileForgetsNothingWhileAnAPIIsDown(t *testing.T) {
+	hc := envtestClient(t)
+	ctx := context.Background()
+	url := serveFiles(t, map[string]string{"Chart.yaml": chartYAML, "templates/cm.yaml": valuedCM("cm", "default")})
+	if _, err := hc.Install(ctx, "agg", url, &helmconfig.InstallConfig{Namespace: "default"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	store, err := hc.conditionalReleases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const thing = "---\napiVersion: down.krateo.io/v1\nkind: Thing\nmetadata:\n  name: thing\n"
+	first, err := store.Get("agg", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Manifest += thing
+	if err := store.Update(first); err != nil {
+		t.Fatal(err)
+	}
+	apiDown(t, hc)
+
+	if _, err := hc.Reconcile(ctx, "agg", url, &helmconfig.UpgradeConfig{}); err == nil || !strings.Contains(err.Error(), "asking whether down.krateo.io/v1, Kind=Thing is served") {
+		t.Errorf("reconcile = %v, want it to say that nobody can tell whether the kind is served", err)
+	}
+	if last, err := store.Last("agg"); err != nil || last.Version != 1 || !strings.Contains(last.Manifest, "kind: Thing") {
+		t.Errorf("the stored release is %+v (%v), want revision 1 with the object still in it", last, err)
+	}
+
+	// Once the API is really gone, the release forgets the object and goes on.
+	services := dynamic.NewForConfigOrDie(hc.restConfig).Resource(schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"})
+	if err := services.Delete(ctx, "v1.down.krateo.io", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 200*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
+		_, err := hc.Reconcile(ctx, "agg", url, &helmconfig.UpgradeConfig{})
+		return err == nil, nil
+	}); err != nil {
+		t.Fatalf("no reconcile succeeds after the API is gone: %v", err)
+	}
+	if last, err := store.Last("agg"); err != nil || strings.Contains(last.Manifest, "kind: Thing") {
+		t.Errorf("the stored release still names the object of an API that is gone: %+v (%v)", last, err)
 	}
 }

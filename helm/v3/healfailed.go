@@ -35,12 +35,11 @@ func (c *client) healFailedRelease(ac *action.Configuration, releaseName string,
 	}
 	heal.Recorded = true
 
-	mapper, err := ac.RESTClientGetter.ToRESTMapper()
+	manifest, dropped, err := c.servedManifest(ac, last.Manifest)
 	if err != nil {
-		heal.Err = fmt.Errorf("rest mapper: %w", err)
+		heal.Err = err
 		return heal, nil, true
 	}
-	manifest, dropped := filterUnmappableManifestDocs(last.Manifest, mapper)
 	if len(dropped) > 0 && c.debugLog != nil {
 		c.debugLog("reconcile: healing %s: revision %d records kinds the cluster no longer serves, not healed: %s",
 			releaseName, last.Version, strings.Join(dropped, ", "))

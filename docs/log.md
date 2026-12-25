@@ -18,6 +18,9 @@ timestamp: 2026-08-07T00:00:00Z
 - **2026-12-25 — helm/v3/tracer: the request log has the same fields as the other request loggers**:
   With `ActionConfig.Verbose`: method, host, path, content type, status and duration. `GetResources` is unchanged.
 
+- **2026-12-24 — helm/v3: a release forgets an object only when the API server says its kind is gone**:
+  Before a pass, before an upgrade from a failed revision, and when a failed install is retried or a failed release is healed, documents whose kind the cluster doesn't serve are dropped from the stored manifest. Any error of the REST mapper counted as "not served", and a mapper says "no match" also when the discovery of that one group failed, as for an aggregated API whose server is down for a moment. The release then forgot an object that was there, and a later upgrade that no longer renders it didn't delete it (#352). Now the API server is asked for the group version, uncached: only its 404 or a list without the kind drops a document. BEHAVIOUR: while such an API can't answer, the operation fails with "asking whether … is served" and changes nothing. One more request, and only for a kind the mapper doesn't know. Tests in `helm/v3/sanitize_test.go` and `TestEnvtest_ReconcileForgetsNothingWhileAnAPIIsDown`.
+
 - **2026-12-24 — helm/v3: what Reconcile creates carries Helm's ownership marks**:
   An object that the merge of `Reconcile` or the heal of a failed release creates now has `app.kubernetes.io/managed-by: Helm` and the `meta.helm.sh/release-*` annotations from the start. Until now it had none. When the stored release did not name the object yet (its kind is served only now, or a `lookup` has an answer only now), the upgrade that follows failed with `invalid ownership metadata`; with `TakeOwnership` it passed, but a custom resource stayed unmarked until the revision after that one. `helm4` already sets them.
 

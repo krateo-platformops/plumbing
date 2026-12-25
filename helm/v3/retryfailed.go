@@ -94,16 +94,9 @@ func (c *client) prepareRetryFailed(releaseName, namespace string, cfg *helmconf
 		return nil, fmt.Errorf("retrying a failed install: the kube client %T cannot merge", ac.KubeClient)
 	}
 
-	mapper, err := ac.RESTClientGetter.ToRESTMapper()
+	manifest, dropped, err := c.servedManifest(ac, last.Manifest)
 	if err != nil {
-		return nil, fmt.Errorf("retrying a failed install: rest mapper: %w", err)
-	}
-	manifest, dropped := filterUnmappableManifestDocs(last.Manifest, mapper)
-	if len(dropped) > 0 && c.cachedClients != nil {
-		// A kind is dropped from the baseline only when fresh discovery says it is not served: a stale
-		// mapper would forget an object that is live.
-		c.cachedClients.mapper.Reset()
-		manifest, dropped = filterUnmappableManifestDocs(last.Manifest, mapper)
+		return nil, fmt.Errorf("retrying a failed install: %w", err)
 	}
 	r := &failedRetry{
 		releaseName: releaseName, namespace: namespace,
