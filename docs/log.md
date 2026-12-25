@@ -9,6 +9,12 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-25 — kubeutil/errortext: one short, uniform text for an error (additive)**:
+  New package. `Wrap(err, Object{…}, "create")` gives an error whose text names the step, the object, the HTTP code, the reason and the fields the API server objected to; errors that aren't API errors are named by class (timeout, DNS, TLS, a chart template with its line, …). The text is at most 1024 bytes and the same for the same fault. `errors.Is`, `errors.As` and the `apierrors` predicates answer as for the original error. `With` adds fixed words, `New` makes an error of fixed words, `PublicStatus` does the same for a `metav1.Status`. Options: `WithPolicyTexts`, `WithPolicyHint`. `FullText` and `Diagnosis` return more only where a program calls them. `compositionrbac` uses the package for a refused Namespace patch.
+
+- **2026-12-25 — helm/v3/tracer: the request log has the same fields as the other request loggers**:
+  With `ActionConfig.Verbose`: method, host, path, content type, status and duration. `GetResources` is unchanged.
+
 - **2026-12-24 — helm4/engine: plumbing/helm's client on Helm 4, first part**:
   The new package `helm4/engine` implements `helm.Client` with Helm 4: install, upgrade, rollback, uninstall, template, get, list and history, with the same configs, results and typed errors as `helm/v3`. `Reconcile`, `InstallConfig.RetryFailed` and `SettleInterruptedInstall` are not in it yet and are refused with `ReasonNotYet`; no consumer can move before they are there, so no `helm4` tag follows from this change.
 
