@@ -151,15 +151,9 @@ func (c *client) prepareUpgradeRecord(releaseName, namespace string, ac *action.
 		substitute: known && last.Info.Status == release.StatusFailed,
 	}
 	if r.substitute {
-		mapper, err := ac.RESTClientGetter.ToRESTMapper()
+		manifest, dropped, err := c.servedManifest(ac, baseline)
 		if err != nil {
-			return nil, fmt.Errorf("rest mapper: %w", err)
-		}
-		manifest, dropped := filterUnmappableManifestDocs(baseline, mapper)
-		if len(dropped) > 0 && c.cachedClients != nil {
-			// As prepareRetryFailed: a kind is dropped only when fresh discovery says it is not served.
-			c.cachedClients.mapper.Reset()
-			manifest, dropped = filterUnmappableManifestDocs(baseline, mapper)
+			return nil, err
 		}
 		if len(dropped) > 0 {
 			r.logf("upgrading %s: revision %d names kinds the cluster no longer serves, left out of the merge: %s",

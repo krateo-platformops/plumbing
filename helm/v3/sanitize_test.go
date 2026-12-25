@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -20,7 +22,7 @@ func mapperServing(gvks ...schema.GroupVersionKind) apimeta.RESTMapper {
 	return m
 }
 
-func TestFilterUnmappableManifestDocs(t *testing.T) {
+func TestFilterUnservedDocs(t *testing.T) {
 	const manifest = `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -48,7 +50,8 @@ metadata:
 		schema.GroupVersionKind{Group: "composition.krateo.io", Version: "v1-5-9", Kind: "Portal"},
 	)
 
-	kept, dropped := filterUnmappableManifestDocs(manifest, mapper)
+	kept, dropped, _, err := filterUnservedDocs(manifest, mapper, notFoundServer)
+	assert.NoError(t, err)
 
 	// The unserved Portal/v1-5-1 is dropped; the two core resources survive.
 	assert.Equal(t, []string{"composition.krateo.io/v1-5-1, Kind=Portal"}, dropped)
@@ -57,7 +60,7 @@ metadata:
 	assert.Contains(t, kept, "keep-secret", "a served Secret must be kept")
 }
 
-func TestFilterUnmappableManifestDocs_AllServed_NoOp(t *testing.T) {
+func TestFilterUnservedDocs_AllServed_NoOp(t *testing.T) {
 	const manifest = `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -66,14 +69,15 @@ metadata:
 `
 	mapper := mapperServing(schema.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"})
 
-	kept, dropped := filterUnmappableManifestDocs(manifest, mapper)
+	kept, dropped, _, err := filterUnservedDocs(manifest, mapper, notFoundServer)
+	assert.NoError(t, err)
 
 	assert.Nil(t, dropped, "nothing to drop when every GVK is served")
 	// No-op returns the original manifest verbatim.
 	assert.Equal(t, manifest, kept)
 }
 
-func TestFilterUnmappableManifestDocs_UnparseableKept(t *testing.T) {
+func TestFilterUnservedDocs_UnparseableKept(t *testing.T) {
 	// A doc with no apiVersion/kind header must be KEPT, never dropped blindly.
 	const manifest = `# just a comment, no gvk
 foo: bar
@@ -85,9 +89,29 @@ metadata:
 `
 	mapper := mapperServing() // serves nothing
 
-	kept, dropped := filterUnmappableManifestDocs(manifest, mapper)
+	kept, dropped, _, err := filterUnservedDocs(manifest, mapper, notFoundServer)
+	assert.NoError(t, err)
 
 	assert.Equal(t, []string{"example.test/v1, Kind=Widget"}, dropped)
 	assert.True(t, strings.Contains(kept, "foo: bar"), "the header-less doc must be kept")
 	assert.NotContains(t, kept, "Widget")
+}
+
+var notFoundServer = answeringServer{err: apierrors.NewNotFound(schema.GroupResource{}, "")}
+
+// A mapper answers "no match" for a group whose discovery failed. The stored manifest must keep the
+// object then, or the release forgets something that is there.
+func TestFilterUnservedDocs_OnlyTheServersAnswerCounts(t *testing.T) {
+	const manifest = "apiVersion: example.test/v1\nkind: Widget\nmetadata:\n  name: w\n"
+
+	_, dropped, _, err := filterUnservedDocs(manifest, mapperServing(), answeringServer{err: apierrors.NewServiceUnavailable("down")})
+	assert.ErrorContains(t, err, "down")
+	assert.Nil(t, dropped)
+
+	list := &metav1.APIResourceList{APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}}
+	kept, dropped, behind, err := filterUnservedDocs(manifest, mapperServing(), answeringServer{list: list})
+	assert.NoError(t, err)
+	assert.Equal(t, manifest, kept)
+	assert.Nil(t, dropped)
+	assert.True(t, behind, "the mapper does not know a kind the server serves")
 }

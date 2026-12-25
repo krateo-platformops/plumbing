@@ -13,16 +13,16 @@ import (
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/releaseutil"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/resource"
-	"sigs.k8s.io/yaml"
+	"k8s.io/client-go/discovery"
 )
 
 // traceparentAnnotation is the W3C trace-context annotation the helm post-renderer
@@ -155,8 +155,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	// Build inside the step-2 dry-run Upgrade fails hard ("unable to build kubernetes objects from
 	// current release manifest: no matches for kind ... ensure CRDs are installed first") before
 	// the reconcile can run — a deadlock a controller restart does NOT clear. We drop the
-	// unmappable entries (using the SAME REST mapper helm uses, so we drop exactly what it can't
-	// build) and persist the repaired release, so the render proceeds. Each dropped child is live
+	// entries the API server says it does not serve and persist the repaired release, so the render proceeds. Each dropped child is live
 	// at the NEW version and is re-adopted by step 4.7 below; the next real Upgrade (step 7)
 	// rewrites the manifest with the served versions, after which this is a no-op.
 	if repaired, dropped, rerr := c.dropUnservedFromStoredManifest(ctx, cfg, releaseName, currentManifest, !writeNothing); rerr != nil {
@@ -511,6 +510,8 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	if len(undrifted) > 0 && c.debugLog != nil {
 		c.debugLog("reconcile: %d of %d object(s) have an empty three-way patch and are not handed to the merge", len(undrifted), len(target))
 	}
+	// core-provider#1059: helm marks the objects its own actions apply, and this merge is not one.
+	markCreated(mergeTarget, absent, releaseName, c.namespace)
 	switch {
 	case len(mergeTarget) == 0 && len(mergeCurrent) == 0:
 		res = &kube.Result{} // nothing to create, patch or delete
@@ -986,59 +987,71 @@ func infoKey(info *resource.Info) string {
 	return fmt.Sprintf("%s/%s/%s/%s", gvk.GroupVersion().String(), gvk.Kind, info.Namespace, info.Name)
 }
 
-// filterUnmappableManifestDocs splits a helm manifest into documents and drops any whose GVK
-// the given RESTMapper cannot resolve — i.e. an apiVersion the cluster no longer serves. It
-// returns the rejoined manifest of the KEPT docs and the list of dropped GVKs (as
-// "group/version, Kind=..." strings). Documents whose header cannot be parsed are kept, never
-// dropped blindly. Pure (no I/O) so it is unit-testable with a fake mapper; the persisting
-// wrapper is dropUnservedFromStoredManifest.
-func filterUnmappableManifestDocs(manifest string, mapper apimeta.RESTMapper) (string, []string) {
-	kept := make([]string, 0)
-	var dropped []string
-	for _, doc := range releaseutil.SplitManifests(manifest) {
-		if strings.TrimSpace(doc) == "" {
+// filterUnservedDocs returns manifest without the documents whose API version the cluster does not
+// serve, and what those are ("group/version, Kind=..."). mapper only says which ones to ask server
+// about (see kindIsServed): an object is not forgotten because the discovery of its group failed for a
+// moment. behind is true when the server serves something mapper does not know. A document without a
+// readable head is kept.
+func filterUnservedDocs(manifest string, mapper apimeta.RESTMapper, server groupVersionLister) (kept string, dropped []string, behind bool, err error) {
+	var texts []string
+	for _, d := range manifestDocs(manifest, "") {
+		if strings.TrimSpace(d.text) == "" {
 			continue
 		}
-		var head struct {
-			APIVersion string `json:"apiVersion"`
-			Kind       string `json:"kind"`
+		if !d.gvk.Empty() {
+			_, merr := mapper.RESTMapping(d.gvk.GroupKind(), d.gvk.Version)
+			if merr != nil && !apimeta.IsNoMatchError(merr) {
+				return "", nil, false, fmt.Errorf("asking whether %s is served: %w", d.gvk, merr)
+			}
+			if merr != nil {
+				served, serr := kindIsServed(server, d.gvk)
+				if serr != nil {
+					return "", nil, false, serr
+				}
+				if !served {
+					dropped = append(dropped, d.gvk.String())
+					continue
+				}
+				behind = true
+			}
 		}
-		if err := yaml.Unmarshal([]byte(doc), &head); err != nil || head.Kind == "" || head.APIVersion == "" {
-			kept = append(kept, doc) // unparseable header -> keep (never drop blindly)
-			continue
-		}
-		gv, err := schema.ParseGroupVersion(head.APIVersion)
-		if err != nil {
-			kept = append(kept, doc)
-			continue
-		}
-		if _, err := mapper.RESTMapping(schema.GroupKind{Group: gv.Group, Kind: head.Kind}, gv.Version); err != nil {
-			dropped = append(dropped, gv.WithKind(head.Kind).String())
-			continue
-		}
-		kept = append(kept, doc)
+		texts = append(texts, d.text)
 	}
 	if len(dropped) == 0 {
-		return manifest, nil
+		return manifest, nil, behind, nil
 	}
-	return strings.Join(kept, "\n---\n"), dropped
+	return strings.Join(texts, "\n---\n"), dropped, behind, nil
+}
+
+// servedManifest is filterUnservedDocs with ac's mapper and the API server. A shared mapper that turns
+// out to be behind is reset, so that the kinds it did not know can be built.
+func (c *client) servedManifest(ac *action.Configuration, manifest string) (string, []string, error) {
+	mapper, err := ac.RESTClientGetter.ToRESTMapper()
+	if err != nil {
+		return "", nil, fmt.Errorf("rest mapper: %w", err)
+	}
+	server, err := discovery.NewDiscoveryClientForConfig(c.restConfig)
+	if err != nil {
+		return "", nil, fmt.Errorf("discovery client: %w", err)
+	}
+	kept, dropped, behind, err := filterUnservedDocs(manifest, mapper, server)
+	if behind && c.cachedClients != nil {
+		c.cachedClients.mapper.Reset()
+	}
+	return kept, dropped, err
 }
 
 // dropUnservedFromStoredManifest removes resources whose GVK the cluster no longer serves from
 // the stored release manifest and, if any were dropped, PERSISTS the repaired manifest back to
 // the release store so helm's own current-manifest Build (in the step-2 dry-run Upgrade)
 // succeeds. It builds an action config with the SAME arguments Upgrade uses, so it shares the
-// REST mapper (drops precisely what helm cannot build) and the release storage (the k8s
+// REST mapper and the release storage (the k8s
 // Secrets that Upgrade reads). See the step-1.5 comment in Reconcile for why. Returns the
 // (possibly unchanged) manifest and the dropped GVKs.
 func (c *client) dropUnservedFromStoredManifest(ctx context.Context, cfg *helmconfig.UpgradeConfig, releaseName, manifest string, persist bool) (string, []string, error) {
 	actionConfig, err := c.newActionConfig(ctx, c.namespace, c.restConfig, cfg.ActionConfig)
 	if err != nil {
 		return manifest, nil, fmt.Errorf("building action config: %w", err)
-	}
-	mapper, err := actionConfig.RESTClientGetter.ToRESTMapper()
-	if err != nil {
-		return manifest, nil, fmt.Errorf("rest mapper: %w", err)
 	}
 	// Repair the SAME revision helm's Upgrade builds its "current" manifest from (see
 	// selectCurrentForBuild / helm upgrade.go prepareUpgrade) and filter THAT revision's manifest.
@@ -1053,7 +1066,10 @@ func (c *client) dropUnservedFromStoredManifest(ctx context.Context, cfg *helmco
 	rel := selectCurrentForBuild(last, func() (*release.Release, error) {
 		return actionConfig.Releases.Deployed(releaseName)
 	})
-	repaired, dropped := filterUnmappableManifestDocs(rel.Manifest, mapper)
+	repaired, dropped, err := c.servedManifest(actionConfig, rel.Manifest)
+	if err != nil {
+		return manifest, nil, err
+	}
 	if len(dropped) == 0 {
 		return manifest, nil, nil
 	}
@@ -1132,6 +1148,28 @@ func setAnnotation(obj runtime.Object, key, val string) {
 	}
 	ann[key] = val
 	acc.SetAnnotations(ann)
+}
+
+// markCreated puts helm's ownership marks (action.setMetadataVisitor) on the objects a merge is about
+// to create, so that they say from the start which release rendered them. The upgrade that follows is
+// too late for a custom resource: helm compares it with itself there and sends nothing, so without
+// this it stayed unmarked until the revision after that one. A live object is left as it is.
+func markCreated(target kube.ResourceList, absent map[string]bool, release, namespace string) {
+	for _, info := range target {
+		if !absent[infoKey(info)] {
+			continue
+		}
+		setAnnotation(info.Object, helmReleaseNameAnnotation, release)
+		setAnnotation(info.Object, helmReleaseNamespaceAnnotation, namespace)
+		if acc, err := apimeta.Accessor(info.Object); err == nil {
+			labels := acc.GetLabels()
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			labels["app.kubernetes.io/managed-by"] = "Helm"
+			acc.SetLabels(labels)
+		}
+	}
 }
 
 // normalizeSecretStringData folds a core/v1 Secret's stringData into data in place,
