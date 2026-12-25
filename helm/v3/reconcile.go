@@ -510,6 +510,8 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 	if len(undrifted) > 0 && c.debugLog != nil {
 		c.debugLog("reconcile: %d of %d object(s) have an empty three-way patch and are not handed to the merge", len(undrifted), len(target))
 	}
+	// core-provider#1059: helm marks the objects its own actions apply, and this merge is not one.
+	markCreated(mergeTarget, absent, releaseName, c.namespace)
 	switch {
 	case len(mergeTarget) == 0 && len(mergeCurrent) == 0:
 		res = &kube.Result{} // nothing to create, patch or delete
@@ -1146,6 +1148,28 @@ func setAnnotation(obj runtime.Object, key, val string) {
 	}
 	ann[key] = val
 	acc.SetAnnotations(ann)
+}
+
+// markCreated puts helm's ownership marks (action.setMetadataVisitor) on the objects a merge is about
+// to create, so that they say from the start which release rendered them. The upgrade that follows is
+// too late for a custom resource: helm compares it with itself there and sends nothing, so without
+// this it stayed unmarked until the revision after that one. A live object is left as it is.
+func markCreated(target kube.ResourceList, absent map[string]bool, release, namespace string) {
+	for _, info := range target {
+		if !absent[infoKey(info)] {
+			continue
+		}
+		setAnnotation(info.Object, helmReleaseNameAnnotation, release)
+		setAnnotation(info.Object, helmReleaseNamespaceAnnotation, namespace)
+		if acc, err := apimeta.Accessor(info.Object); err == nil {
+			labels := acc.GetLabels()
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			labels["app.kubernetes.io/managed-by"] = "Helm"
+			acc.SetLabels(labels)
+		}
+	}
 }
 
 // normalizeSecretStringData folds a core/v1 Secret's stringData into data in place,

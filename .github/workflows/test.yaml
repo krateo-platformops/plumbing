@@ -102,7 +102,9 @@ jobs:
         with:
           go-version-file: helm4/go.mod
           cache: true
-          cache-dependency-path: helm4/go.sum
+          cache-dependency-path: |
+            helm4/go.sum
+            helm4/takeover/go.sum
 
       - name: Refuse a replace directive in helm4/go.mod
         run: |
@@ -116,6 +118,9 @@ jobs:
 
       - name: Real-apiserver tests (envtest)
         run: make helm4-envtest
+
+      - name: Helm 3 to Helm 4 and back (envtest)
+        run: make helm4-takeover-envtest
 
   integration:
     # The `integration` suite is the only end-to-end proof of the apply-if-changed no-churn
@@ -195,6 +200,25 @@ jobs:
       # cluster`, it is capacity, not code, and the fix is a larger runner rather than a retry.
       - name: Integration tests (kind)
         run: make test-integration
+
+  helm4-integration:
+    # As `integration`, for the engine of the nested module. A job of its own: each of the two suites
+    # creates a kind cluster, and both together do not fit one runner's time.
+    name: helm4 integration (real cluster)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: helm4/go.mod
+          cache: true
+          cache-dependency-path: helm4/go.sum
+
+      - name: Integration tests (kind)
+        run: make helm4-integration
 
   lint-docs:
     name: lint-docs
