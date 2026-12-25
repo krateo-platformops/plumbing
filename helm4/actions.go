@@ -20,8 +20,11 @@ import (
 // config: there is no default, so a caller chooses, and a config with the zero value is refused
 // (ErrWaitStrategyRequired) before anything is written. What each path uses, and why:
 //
-//   - Install and Upgrade: WaitStatusWatcher (decision D4). They return once every child is ready, or
-//     fail within Timeout; a Krateo CR child is judged by its Ready condition (krateoStatusReader).
+//   - Install and Upgrade: WaitHookOnly. They return once the apply is done and the hooks have run; the
+//     caller judges the children's readiness itself, on every pass. WaitStatusWatcher holds the operation,
+//     and the release's lock, until every child is ready: the whole Timeout for one child that never gets
+//     ready. It is there for a caller that has no such judgement of its own; a Krateo CR child is then
+//     judged by its Ready condition (krateoStatusReader).
 //   - Rollback, Recover, Uninstall: WaitHookOnly. A rollback restores a revision that was already
 //     recorded, and the recovery of a stuck release must not hold the release pending-rollback for
 //     another Timeout; neither has a readiness the caller can act on (a restored child that is not
@@ -30,14 +33,14 @@ import (
 //     deleted, as Helm 3 did.
 //
 // The library does not choose for the caller: the config field is mandatory, and the doc above is the
-// contract the cdc is wired to in P2.3.
+// contract with the composition-dynamic-controller.
 type WaitStrategy string
 
 const (
 	// WaitHookOnly returns once the apply is done and the hooks have run; children are not awaited.
 	// It is today's Wait=false.
 	WaitHookOnly WaitStrategy = "hookOnly"
-	// WaitStatusWatcher waits, with Helm 4's status watcher, until every child is ready (decision D4).
+	// WaitStatusWatcher waits, with Helm 4's status watcher, until every child is ready.
 	WaitStatusWatcher WaitStrategy = "statusWatcher"
 )
 

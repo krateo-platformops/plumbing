@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
-	github.com/krateo-platformops/plumbing v1.149.3
+	github.com/krateo-platformops/plumbing v1.151.0
 	github.com/krateo-platformops/plumbing/helm4 v0.4.7
 	helm.sh/helm/v3 v3.22.2
 	k8s.io/apimachinery v0.37.2
