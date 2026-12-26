@@ -626,6 +626,9 @@ func (c *client) newActionConfig(ctx context.Context, namespace string, restCfg 
 	if err := actionConfig.Init(clientGetter, namespace, driver, debugLog); err != nil {
 		return nil, fmt.Errorf("failed to init action config: %w", err)
 	}
+	if err := keepFieldSupport(actionConfig, clientGetter); err != nil {
+		return nil, fmt.Errorf("failed to initialize action config: %w", err)
+	}
 
 	return actionConfig, nil
 }
