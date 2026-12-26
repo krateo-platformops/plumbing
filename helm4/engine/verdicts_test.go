@@ -297,11 +297,11 @@ func TestObjectVerdicts(t *testing.T) {
 	})
 }
 
-// pendingDeletions splits what helm did not delete into kept and not done, from one read each.
+// pendingDeletions splits what helm did not delete into kept, gone and not done, from one read each.
 func TestPendingDeletions(t *testing.T) {
 	keep := map[string]string{kube.ResourcePolicyAnno: kube.KeepPolicy}
 	a, b, c := vinfo(cm("a", "x"), "configmaps"), vinfo(cm("b", "x"), "configmaps"), vinfo(cm("c", "x"), "configmaps")
-	d, e := vinfo(cm("d", "x"), "configmaps"), vinfo(cm("e", "x"), "configmaps")
+	d, e, f := vinfo(cm("d", "x"), "configmaps"), vinfo(cm("e", "x"), "configmaps"), vinfo(cm("f", "x"), "configmaps")
 	reads := 0
 	get := func(info *resource.Info) (runtime.Object, error) {
 		reads++
@@ -310,6 +310,8 @@ func TestPendingDeletions(t *testing.T) {
 			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, "d")
 		case "e":
 			return nil, errors.New("connection refused")
+		case "f": // what client-go makes of "404 page not found": nobody serves the path
+			return nil, apierrors.NewGenericServerResponse(404, "get", schema.GroupResource{Resource: "configmaps"}, "f", "404 page not found", 0, true)
 		}
 		u := cm(info.Name, "x")
 		if info.Name == "b" {
@@ -317,13 +319,13 @@ func TestPendingDeletions(t *testing.T) {
 		}
 		return u, nil
 	}
-	kept, notDone, unknown := pendingDeletions(kube.ResourceList{a, b, c, d, e}, kube.ResourceList{a}, nil, get)
+	kept, gone, notDone, unknown := pendingDeletions(kube.ResourceList{a, b, c, d, e, f}, kube.ResourceList{a}, nil, get)
 	if fmt.Sprint(kept) != fmt.Sprint([]string{infoKey(b)}) || fmt.Sprint(notDone) != fmt.Sprint([]string{infoKey(c)}) ||
-		fmt.Sprint(unknown) != fmt.Sprint([]string{infoKey(e)}) {
-		t.Fatalf("kept %v notDone %v unknown %v, want [b] [c] [e] (d is gone, so in none)", kept, notDone, unknown)
+		fmt.Sprint(unknown) != fmt.Sprint([]string{infoKey(e)}) || fmt.Sprint(gone) != fmt.Sprint([]string{infoKey(d)}) {
+		t.Fatalf("kept %v gone %v notDone %v unknown %v, want [b] [d] [c] [e] (f's kind is not served, so in none)", kept, gone, notDone, unknown)
 	}
-	if reads != 4 {
-		t.Fatalf("%d reads, want 4: one per object not deleted", reads)
+	if reads != 5 {
+		t.Fatalf("%d reads, want 5: one per object not deleted", reads)
 	}
 }
 

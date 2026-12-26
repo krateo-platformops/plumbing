@@ -253,36 +253,40 @@ func intendedDeletions(current, target kube.ResourceList, limit int) *changedObj
 // Upgrade, which writes a revision whose manifest no longer lists the object: helm would forget it,
 // and the next pass would have nothing left to retry. Left out, the object stays in the release, the
 // next pass asks to delete it again, and the shortfall stays visible as intendedDeletions > deleted.
-// An object already gone (NotFound) is not kept either.
+// An object already gone (NotFound) is not kept either; it is counted apart (pendingDeletions).
 //
 // get reads the live object; production passes getLive. It is a parameter so the decision is tested
 // without a cluster, as the package does for filterLiveJobs and classifyApply.
 func keptDeletions(current, target, deleted kube.ResourceList, get func(*resource.Info) (runtime.Object, error), limit int) *changedObjectSet {
-	kept, _, _ := pendingDeletions(current, target, deleted, get)
+	kept, _, _, _ := pendingDeletions(current, target, deleted, get)
 	return cappedSet(kept, limit)
 }
 
 // pendingDeletions sorts the intended deletions helm did not perform, uncapped (plumbing#106):
-// kept is what keptDeletions names; notDone is the rest whose live object was read and is not
-// kept, so its delete failed or never ran; unknown is those whose read failed with anything but
-// NotFound, so nothing can be said about them. One read per object, shared by all three, so the
-// audit verdicts and the Changed decision see the same answer. An object already gone (NotFound)
-// is in none. Only kept counts toward Changed, for the reasons keptDeletions gives.
+// kept is what keptDeletions names; gone is those the API server says do not exist; notDone is the
+// rest whose live object was read and is not kept, so its delete failed or never ran; unknown is
+// those whose read failed with anything but NotFound, so nothing can be said about them. One read
+// per object, shared by all four, so the audit verdicts and the Changed decision see the same
+// answer. A 404 for the whole path (its kind or version is not served) is in none: it does not say
+// that the object is gone. Kept and gone count toward Changed: neither has a delete to retry.
 //
 // get refreshes info.Object to the live object (getLive does), so a caller reading current
 // afterwards sees the live uid.
-func pendingDeletions(current, target, deleted kube.ResourceList, get func(*resource.Info) (runtime.Object, error)) (kept, notDone, unknown []string) {
-	gone := make(map[string]bool, len(deleted))
+func pendingDeletions(current, target, deleted kube.ResourceList, get func(*resource.Info) (runtime.Object, error)) (kept, gone, notDone, unknown []string) {
+	done := make(map[string]bool, len(deleted))
 	for _, info := range deleted {
-		gone[infoKey(info)] = true
+		done[infoKey(info)] = true
 	}
 	for _, info := range current.Difference(target) {
 		key := infoKey(info)
-		if gone[key] {
+		if done[key] {
 			continue
 		}
 		obj, err := get(info)
 		if apierrors.IsNotFound(err) {
+			if !apierrors.IsUnexpectedServerError(err) {
+				gone = append(gone, key)
+			}
 			continue
 		}
 		if err != nil || obj == nil {
@@ -300,7 +304,7 @@ func pendingDeletions(current, target, deleted kube.ResourceList, get func(*reso
 			notDone = append(notDone, key)
 		}
 	}
-	return kept, notDone, unknown
+	return kept, gone, notDone, unknown
 }
 
 // maxChangedObjects caps how many child identities a ReconcileResult carries. Ten is enough to name
