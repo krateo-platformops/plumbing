@@ -9,7 +9,7 @@
 // P2.1 is the module skeleton and its types. What the library enforces, so that a caller cannot get
 // it wrong:
 //
-//   - every mutating path (install, upgrade, rollback, stuck-state recovery, takeover, drift repair)
+//   - every mutating path (install, upgrade, rollback, stuck-state recovery, drift repair)
 //     applies server-side, with ServerSideApply set EXPLICITLY. It is not an option, and it does not
 //     rely on Helm 4's default, which is "auto" on upgrade and rollback and keeps a release that Helm
 //     3 installed on client-side apply (core-provider#734, P0.3/P0.5);
@@ -17,8 +17,6 @@
 //     defaults to false (WithForceConflicts), field validation is Strict unless chosen otherwise
 //     (WithFieldValidation);
 //   - drift repair takes the FULL rendered manifest (RepairDrift), never a patch or a subset;
-//   - the takeover from client-side managers goes through ConvertManagedFields before its first
-//     server-side apply (Client.Takeover);
 //   - what is not proven refuses with an exported Reason (RefusedError) instead of succeeding.
 //
 // P2.2 is the wait. Every action sets WaitStrategy, WaitOptions and an explicit Timeout (Helm's

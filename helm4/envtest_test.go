@@ -4,11 +4,8 @@ package helm4
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -129,96 +126,6 @@ func nestedString(obj map[string]any, path ...string) (string, bool, error) {
 	return s, ok, nil
 }
 
-// TestEnvtestTakeoverConvertsBeforeTheFirstApply: a release Helm 3 installed (client-side, manager
-// `controller`) is taken over. The `controller` entries must be gone, a key the new chart drops must
-// be gone (P0.5 finding 1: without the conversion the old manager keeps owning it and it stays live),
-// and a third party's entry must be byte-for-byte untouched.
-func TestEnvtestTakeoverConvertsBeforeTheFirstApply(t *testing.T) {
-	c, ns := newTestClient(t)
-	csaInstall(t, c, ns, "r", "controller", cmChart("1.0.0", map[string]map[string]string{"a": {"keep": "1", "drop": "2"}}))
-	// A third party adds its own key through an Update.
-	d := dynamic.NewForConfigOrDie(c.rest)
-	if _, err := d.Resource(cmGVR).Namespace(ns).Patch(bg, "a", types.MergePatchType, []byte(`{"data":{"extra":"x"}}`), metav1.PatchOptions{FieldManager: "other"}); err != nil {
-		t.Fatal(err)
-	}
-	before := getCM(t, c, ns, "a")
-	if !hasOp(before, "controller", metav1.ManagedFieldsOperationUpdate) || !hasOp(before, "other", metav1.ManagedFieldsOperationUpdate) {
-		t.Fatalf("the starting state is not the one the test needs: %v", managers(before))
-	}
-	otherBefore := entryOf(before, "other")
-
-	if _, err := c.Takeover(bg, "r", cmChart("1.0.1", map[string]map[string]string{"a": {"keep": "1"}}), nil,
-		TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller"}}); err != nil {
-		t.Fatal(err)
-	}
-	after := getCM(t, c, ns, "a")
-	if m := managers(after); len(m["controller"]) != 0 {
-		t.Errorf("the controller entries were not converted: %v", m)
-	}
-	if !hasOp(after, testManager, metav1.ManagedFieldsOperationApply) {
-		t.Errorf("no Apply entry of %s: %v", testManager, managers(after))
-	}
-	if _, ok := after.Object["data"].(map[string]any)["drop"]; ok {
-		t.Errorf("data.drop survived the takeover: the old manager still owns it")
-	}
-	if got := after.Object["data"].(map[string]any)["extra"]; got != "x" {
-		t.Errorf("the third party's key was lost: %v", after.Object["data"])
-	}
-	if got := entryOf(after, "other"); !reflect.DeepEqual(got, otherBefore) {
-		t.Errorf("the third party's managedFields entry changed:\n before %s\n after  %s", otherBefore, got)
-	}
-	assertServerSide(t, c, ns, "r", "a", 2)
-}
-
-// entryOf returns the manager's entry with its time dropped (an Update's time is the server's).
-func entryOf(u interface {
-	GetManagedFields() []metav1.ManagedFieldsEntry
-}, manager string) string {
-	for _, mf := range u.GetManagedFields() {
-		if mf.Manager == manager {
-			mf.Time = nil
-			b, _ := json.Marshal(mf)
-			return string(b)
-		}
-	}
-	return ""
-}
-
-func TestEnvtestTakeoverRequiresSourceManagers(t *testing.T) {
-	c, ns := newTestClient(t)
-	_, err := c.Takeover(bg, "r", cmChart("1", nil), nil, TakeoverConfig{UpgradeConfig: opUpgrade(ns)})
-	if !errors.Is(err, ErrSourceManagersRequired) {
-		t.Fatalf("Takeover without source managers: %v", err)
-	}
-}
-
-// TestEnvtestTakeoverRefusesAThirdPartyHelmManager: a child whose managedFields carry the `helm`
-// manager is refused with the exported reason, and NOTHING is written: no conversion, no revision.
-func TestEnvtestTakeoverRefusesAThirdPartyHelmManager(t *testing.T) {
-	c, ns := newTestClient(t)
-	csaInstall(t, c, ns, "r", "helm", cmChart("1.0.0", map[string]map[string]string{"a": {"k": "1"}, "b": {"k": "1"}}))
-	// A second child already owned by `controller`, to show nothing is converted before the refusal.
-	before := map[string]string{}
-	for _, n := range []string{"a", "b"} {
-		b, _ := json.Marshal(getCM(t, c, ns, n).GetManagedFields())
-		before[n] = string(b)
-	}
-	_, err := c.Takeover(bg, "r", cmChart("1.0.1", map[string]map[string]string{"a": {"k": "2"}, "b": {"k": "2"}}), nil,
-		TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller", "helm"}})
-	if r, ok := RefusedReason(err); !ok || r != ReasonThirdPartyHelmManager {
-		t.Fatalf("Takeover = %v, want a ThirdPartyHelmFieldManager refusal", err)
-	}
-	for _, n := range []string{"a", "b"} {
-		b, _ := json.Marshal(getCM(t, c, ns, n).GetManagedFields())
-		if string(b) != before[n] {
-			t.Errorf("%s: managedFields changed by a refused takeover", n)
-		}
-	}
-	if r := lastRelease(t, c, ns, "r"); r.Version != 1 {
-		t.Errorf("a refused takeover wrote revision %d", r.Version)
-	}
-}
-
 const hookJob = `apiVersion: batch/v1
 kind: Job
 metadata:
@@ -320,8 +227,7 @@ func TestEnvtestUninstallingIsRefusedOnEveryPath(t *testing.T) {
 	e3 := c.Rollback(bg, "r", RollbackConfig{Namespace: ns, Wait: WaitHookOnly, Timeout: time.Minute, Revision: 1})
 	_, e4 := c.Recover(bg, "r", RecoverConfig{Namespace: ns, Wait: WaitHookOnly, Timeout: time.Minute})
 	_, e5 := c.RepairDrift(bg, "r", ns, m)
-	_, e6 := c.Takeover(bg, "r", next, nil, TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller"}})
-	for name, err := range map[string]error{"install": e1, "upgrade": e2, "rollback": e3, "recover": e4, "repair": e5, "takeover": e6} {
+	for name, err := range map[string]error{"install": e1, "upgrade": e2, "rollback": e3, "recover": e4, "repair": e5} {
 		if !refusedWith(err, ReasonUninstallingUnproven) {
 			t.Errorf("%s over an uninstalling release = %v, want an UninstallingUnproven refusal", name, err)
 		}
@@ -439,109 +345,6 @@ spec:
 	}
 }
 
-// failPatchOnce wraps c's transport so the first PATCH to the named ConfigMap answers 500, and counts
-// the PATCHes it let through. No production seam: the failure is injected on the wire.
-type patchFault struct {
-	name    string
-	armed   bool
-	tripped int
-	passed  []string
-}
-
-func (f *patchFault) wrap(rt http.RoundTripper) http.RoundTripper {
-	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		// Only the conversions: a JSON patch. The applies are PATCHes too (application/apply-patch+yaml).
-		if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/configmaps/") && r.Header.Get("Content-Type") == "application/json-patch+json" {
-			name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-			if f.armed && name == f.name {
-				f.tripped++
-				return &http.Response{StatusCode: 500, Status: "500 injected", Header: http.Header{"Content-Type": {"application/json"}},
-					Body:    io.NopCloser(strings.NewReader(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"injected failure","reason":"InternalError","code":500}`)),
-					Request: r}, nil
-			}
-			f.passed = append(f.passed, name)
-		}
-		return rt.RoundTrip(r)
-	})
-}
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// TestEnvtestTakeoverIsResumable: a takeover that fails on a later child, after converting earlier
-// ones, writes no revision; running it again converges to the fully converted state, converting only
-// what was left, and a converted object yields no patch on the live cluster either.
-func TestEnvtestTakeoverIsResumable(t *testing.T) {
-	c, ns := newTestClient(t)
-	kvs := map[string]map[string]string{"a": {"k": "1"}, "b": {"k": "1"}, "c": {"k": "1"}}
-	csaInstall(t, c, ns, "r", "controller", cmChart("1.0.0", kvs))
-	for _, n := range []string{"a", "b", "c"} {
-		if !hasOp(getCM(t, c, ns, n), "controller", metav1.ManagedFieldsOperationUpdate) {
-			t.Fatalf("control: %s must start with a controller/Update entry", n)
-		}
-	}
-	// The last child in visit order is the one to fail, so the earlier ones have been converted.
-	f := &patchFault{name: "c", armed: true}
-	c.rest.Wrap(f.wrap)
-	next := cmChart("1.0.1", map[string]map[string]string{"a": {"k": "2"}, "b": {"k": "2"}, "c": {"k": "2"}})
-	cfg := TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller"}}
-
-	if _, err := c.Takeover(bg, "r", next, nil, cfg); err == nil || !strings.Contains(err.Error(), "converting the managedFields of ConfigMap \"c\"") {
-		t.Fatalf("Takeover = %v, want a failure converting c", err)
-	}
-	if f.tripped != 1 {
-		t.Fatalf("the injected failure fired %d times, want 1", f.tripped)
-	}
-	converted := map[string]bool{}
-	for _, n := range []string{"a", "b", "c"} {
-		converted[n] = !hasOp(getCM(t, c, ns, n), "controller", metav1.ManagedFieldsOperationUpdate)
-	}
-	if !converted["a"] || !converted["b"] || converted["c"] {
-		t.Fatalf("after the failure converted = %v, want a and b converted and c not (the premise of the test)", converted)
-	}
-	if r := lastRelease(t, c, ns, "r"); r.Version != 1 {
-		t.Errorf("the failed takeover wrote revision %d", r.Version)
-	}
-	if got := getCM(t, c, ns, "a").Object["data"].(map[string]any)["k"]; got != "1" {
-		t.Errorf("the failed takeover applied the new chart (a.data.k = %v)", got)
-	}
-
-	// Retry: the fault is spent.
-	f.armed, f.passed = false, nil
-	if _, err := c.Takeover(bg, "r", next, nil, cfg); err != nil {
-		t.Fatalf("the retry failed: %v", err)
-	}
-	for _, n := range []string{"a", "b", "c"} {
-		u := getCM(t, c, ns, n)
-		if hasOp(u, "controller", metav1.ManagedFieldsOperationUpdate) || !hasOp(u, testManager, metav1.ManagedFieldsOperationApply) {
-			t.Errorf("%s after the retry: %v, want no controller entry and an Apply entry of %s", n, managers(u), testManager)
-		}
-		if p, err := ConvertManagedFields(u, []string{"controller"}, testManager); err != nil || p != nil {
-			t.Errorf("%s: converting the converged object produced a patch: %q, %v", n, p, err)
-		}
-	}
-	if len(f.passed) != 1 || f.passed[0] != "c" {
-		t.Errorf("the retry converted %v, want only c (a and b were already converted)", f.passed)
-	}
-	assertServerSide(t, c, ns, "r", "a", 2)
-	assertServerSide(t, c, ns, "r", "c", 2)
-}
-
-// TestEnvtestConvertedObjectYieldsNoPatch: on the live cluster, after a takeover, converting again
-// changes nothing, for every child.
-func TestEnvtestConvertedObjectYieldsNoPatch(t *testing.T) {
-	c, ns := newTestClient(t)
-	csaInstall(t, c, ns, "r", "controller", cmChart("1.0.0", map[string]map[string]string{"a": {"k": "1"}}))
-	before := getCM(t, c, ns, "a")
-	if p, err := ConvertManagedFields(before, []string{"controller"}, testManager); err != nil || p == nil {
-		t.Fatalf("control: the unconverted object must yield a patch: %q, %v", p, err)
-	}
-	if _, err := c.Takeover(bg, "r", cmChart("1.0.1", map[string]map[string]string{"a": {"k": "1"}}), nil,
-		TakeoverConfig{UpgradeConfig: opUpgrade(ns), SourceManagers: []string{"controller"}}); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := ConvertManagedFields(getCM(t, c, ns, "a"), []string{"controller"}, testManager); err != nil || p != nil {
-		t.Errorf("a converted object yielded a patch: %q, %v", p, err)
-	}
-}

@@ -53,20 +53,12 @@ run drift-sends-a-subset drift.go '	if err := res.Visit(stampOwnership' '	res = 
 run drift-omits-ownership-metadata drift.go '	if err := res.Visit(stampOwnership(name, ns)); err != nil {
 		return nil, err
 	}' '' 'TestEnvtestRepairDriftSendsTheFullManifest' envtest
-run takeover-skips-conversion managedfields.go '		patch, err := ConvertManagedFields(info.Object, o.SourceManagers, c.fieldManager)' '		patch, err := []byte(nil), error(nil)' 'TestEnvtestTakeoverConvertsBeforeTheFirstApply' envtest
-run convert-converts-everyone managedfields.go '	return csaupgrade.UpgradeManagedFieldsPatch(obj, src, target)' '	return csaupgrade.UpgradeManagedFieldsPatch(obj, sets.New("controller", "other"), target)' 'TestEnvtestTakeoverConvertsBeforeTheFirstApply' envtest
-run convert-not-idempotent managedfields.go '	return csaupgrade.UpgradeManagedFieldsPatch(obj, src, target)' '	p, err := csaupgrade.UpgradeManagedFieldsPatch(obj, src, target)
-	if p == nil && err == nil {
-		p = []byte(`[{"op":"test","path":"/metadata/name","value":"x"}]`)
-	}
-	return p, err' 'TestConvertManagedFieldsIsIdempotent|TestEnvtestConvertedObjectYieldsNoPatch|TestEnvtestTakeoverIsResumable' envtest
 run hooks-not-refused actions.go '	if len(hooks) == 0 {
 		return nil
 	}' '	if true {
 		return nil
 	}' 'TestEnvtestHooksAreRefusedBeforeAnyWrite' envtest
 run uninstalling-not-refused actions.go '	if last != nil && last.Info != nil && last.Info.Status == releasecommon.StatusUninstalling {' '	if false && last.Info.Status == releasecommon.StatusUninstalling {' 'TestEnvtestUninstallingIsRefusedOnEveryPath' envtest
-run third-party-helm-not-refused managedfields.go '			if mf.Manager == helmManager {' '			if false {' 'TestEnvtestTakeoverRefusesAThirdPartyHelmManager' envtest
 run applied-digest-changed appliedrecord.go 'name + "\n" + strconv.Itoa(version)' 'name + "|" + strconv.Itoa(version)' 'TestAppliedRecordGolden' ""
 run wait-strategy-defaulted actions.go '	return "", fmt.Errorf("%w (got %q)", ErrWaitStrategyRequired, string(w))' '	return kube.HookOnlyStrategy, nil' 'TestWaitStrategyIsMandatory' ""
 run field-manager-optional options.go '	if c.fieldManager == "" {
