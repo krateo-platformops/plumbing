@@ -207,7 +207,7 @@ func dryRunCreateConfirmed(info *resource.Info) bool {
 // writeNothingResult is step 6 for UpgradeConfig.WriteNothing: the same before/after comparison as a
 // real merge, over the apiserver's dry-run answers, reported in the Would* fields only. Nothing that
 // a caller records as a write (Changed, Created, Deleted, PatchedUpdated, ChangedObjects, Objects,
-// IntendedDeletions, KeptDeletions) is set.
+// IntendedDeletions, KeptDeletions, GoneDeletions) is set.
 func (c *client) writeNothingResult(stored *helmconfig.Release, res *kube.Result, current, target kube.ResourceList,
 	liveObj map[string]runtime.Object, absent map[string]bool, owned map[string]fieldMask, stale *changedObjectSet,
 	jobs storedJobs, applyErr error) (*helmconfig.ReconcileResult, error) {
@@ -232,8 +232,8 @@ func (c *client) writeNothingResult(stored *helmconfig.Release, res *kube.Result
 			patches.add(key)
 		}
 	}
-	// Kept deletions change the release record (a new revision), not any child.
-	kept, _, _ := pendingDeletions(current, target, res.Deleted, getLive)
+	// Kept and already gone deletions change the release record (a new revision), not any child.
+	kept, gone, _, _ := pendingDeletions(current, target, res.Deleted, getLive)
 
 	r := &helmconfig.ReconcileResult{
 		WriteWithheld:                true,
@@ -252,7 +252,7 @@ func (c *client) writeNothingResult(stored *helmconfig.Release, res *kube.Result
 		StaleManifestVersionsOmitted: stale.omitted,
 		ChangedJobTemplates:          jobs.templateChanged,
 	}
-	r.WouldChange = r.WouldCreate+r.WouldDelete+r.WouldPatch > 0 || len(kept) > 0 || stale.total() > 0 ||
+	r.WouldChange = r.WouldCreate+r.WouldDelete+r.WouldPatch > 0 || len(kept)+len(gone) > 0 || stale.total() > 0 ||
 		stored.Status == helmconfig.StatusFailed
 
 	var errs []error

@@ -248,6 +248,12 @@ type ReconcileResult struct {
 	KeptDeletions []string
 	// KeptDeletionsOmitted is how many kept identities exceeded the cap and were not listed.
 	KeptDeletionsOmitted int
+	// GoneDeletions names the objects the render left out that were already gone when helm came to delete
+	// them (core-provider#1083). Nothing was written for them, but they count toward Changed: without a
+	// new revision the release would list them for good, and whoever reads it would wait for them.
+	GoneDeletions []string
+	// GoneDeletionsOmitted is how many gone identities exceeded the cap and were not listed.
+	GoneDeletionsOmitted int
 	// StaleManifestVersions names the children the stored manifest records at a different apiVersion
 	// than this render emits them at, as "Kind namespace/name: old -> new" (plumbing#155). helm
 	// matches stored to rendered version-independently, so such a child merges to identical content
@@ -697,7 +703,7 @@ type UpgradeConfig struct {
 	// unchanged; only their effect is withheld.
 	//
 	// What would be written is reported in the Would* fields and WriteWithheld; Changed, Created,
-	// Deleted, PatchedUpdated, ChangedObjects, Objects, IntendedDeletions and KeptDeletions stay
+	// Deleted, PatchedUpdated, ChangedObjects, Objects, IntendedDeletions, KeptDeletions and GoneDeletions stay
 	// empty, because callers record those as writes. A changed desired state (DesiredStateChange) is
 	// reported without running the merge or any upgrade; DesiredStateHeld stays false, since it means
 	// HoldDesiredStateChange held it. BeforeRevision is never called (no revision is written).

@@ -286,7 +286,7 @@ func recordSuccess(rendered string, current, target kube.ResourceList, res *kube
 		deleted = res.Deleted
 	}
 	out := rendered
-	_, notDone, unknown := pendingDeletions(current, target, deleted, getLive)
+	_, _, notDone, unknown := pendingDeletions(current, target, deleted, getLive)
 	for _, key := range append(notDone, unknown...) {
 		if doc, ok := docs[key]; ok {
 			out += "\n---\n" + doc
