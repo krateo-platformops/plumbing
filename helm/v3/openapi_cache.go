@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"sync"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/openapi"
 )
@@ -37,6 +38,8 @@ type openAPIV3Store struct {
 	mu      sync.Mutex
 	current map[string]string // GroupVersion path -> serverRelativeURL published by the latest root read
 	docs    map[openAPIDocKey]*openAPIDoc
+	// fields has the kinds whose unknown fields the server checks, by the document that says so (fieldsupport.go).
+	fields map[schema.GroupVersionKind]openAPIDocKey
 }
 
 type openAPIDocKey struct {
@@ -53,6 +56,7 @@ func newOpenAPIV3Store() *openAPIV3Store {
 	return &openAPIV3Store{
 		current: map[string]string{},
 		docs:    map[openAPIDocKey]*openAPIDoc{},
+		fields:  map[schema.GroupVersionKind]openAPIDocKey{},
 	}
 }
 
@@ -99,6 +103,27 @@ func (s *openAPIV3Store) publish(current map[string]string) {
 		if cur, ok := current[k.path]; !ok || cur != k.url {
 			delete(s.docs, k)
 		}
+	}
+	for gvk, k := range s.fields {
+		if cur, ok := current[k.path]; !ok || cur != k.url {
+			delete(s.fields, gvk)
+		}
+	}
+}
+
+// checksFields reports whether the document at url said that the server checks gvk's unknown fields.
+func (s *openAPIV3Store) checksFields(gvk schema.GroupVersionKind, url string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fields[gvk].url == url
+}
+
+// keepChecksFields keeps that answer while the server publishes the document.
+func (s *openAPIV3Store) keepChecksFields(gvk schema.GroupVersionKind, path, url string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current[path] == url {
+		s.fields[gvk] = openAPIDocKey{path: path, url: url}
 	}
 }
 

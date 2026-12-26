@@ -9,6 +9,8 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — helm/v3: a strict Build decodes an OpenAPI document once, not on every pass**:
+  Before each Build, Helm asks for every kind whether the API server checks unknown fields itself. The documents were kept, but every pass decoded them again under a lock of the whole process, so concurrent passes waited for each other. The answer "yes" is now kept with the hash of its document (`fieldsupport.go`). The root document is still read for every Build, so a changed document is asked again at once.
 - **2026-12-26 — helm/v3: a refused chart schema names its fields (additive)**:
   A failure of `values.schema.json` is now a `*helm.ValuesSchemaError`: `Fields` has a JSON pointer and a kind of fault (`wrongType`, `missing`, `notAllowed`, …) for each, `Total` how many there are (core-provider#1085). `errors.Is(err, ErrValuesSchema)` and the text are unchanged. Helm's check still decides; after a refusal the new package `valuesschema/refused` evaluates the same schema once more to learn where, and opens no address for it. A path holds only names that the schema declares and ends at the parent of a key that somebody chose. When the schema can't be evaluated, the list is empty. `GlobalNotAllowed` says apart that the chart refuses the key `global`, which Helm adds itself for a subchart. The check stops at the first chart that refuses, so the list is about that chart. `helm4/engine` follows once its `go.mod` can require this version.
 
