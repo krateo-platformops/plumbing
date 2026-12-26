@@ -41,16 +41,20 @@ func New(text fixed) *Error {
 //	return fmt.Errorf("reading the settings: %w", err)       // wrong: "reading the settings" is lost
 //	return errortext.With(err, "reading the settings")       // right: "reading the settings: <public text>"
 //
-// Names, addresses and values do not belong in the words, nor does a copy of a server message; use
-// [NewError] only for the rare text that has a part that was checked.
+// Names, addresses and values do not belong in the words, nor does a copy of a server message. To name an
+// object, use [Withf]; use [NewError] only for the rare text that has another part that was checked.
 func With(err error, text fixed) error {
 	if err == nil {
 		return nil
 	}
+	return withText(err, string(text), false)
+}
+
+// withText is With for words that were checked: err is not nil. secret says that the words name a Secret.
+func withText(err error, t string, secret bool) *Error {
 	inner, cl := render(err, Object{}, "", applyOptions(nil))
-	secret := aboutASecret(err, Object{})
+	secret = secret || aboutASecret(err, Object{})
 	unrec := unrecognisedOf(err, cl)
-	t := string(text)
 	if t == "" {
 		return &Error{public: cut(inner, MaxLength), private: err, secret: secret, unrec: unrec}
 	}

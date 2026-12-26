@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — kubeutil/errortext: fixed words that name objects (additive)**:
+  `Newf` and `Withf` are `New` and `With` with a place, `{}`, for each argument: `Withf(err, "reading {} on the target", Of(obj))`. `Of` accepts a closed set of types: `Object`, `NamespacedName` or a list of them (at most ten, then "and N more"), `GroupKind`, `GroupVersionKind`, `GroupResource`, `GroupVersionResource`, a chart `File`, an integer, a duration. A string does not build. A sentinel made with `New` has a `Withf` method: `errors.Is` finds the sentinel and the cause. A place without an argument is shown as "?".
+
 - **2026-12-25 — kubeutil/dynamicwatch: a watch can be ended (additive)**:
   `Registry.Unwatch(ctx, gvk)`. A watch on a Kind whose CRD was deleted retried for the life of the process and logged an error each time (plumbing#240). `Unwatch` removes the informer from the cache; `EnsureWatch` registers the Kind anew when it comes back. The cache is shared: call it only when the Kind is gone or nobody else watches it. Nothing changes for a caller that doesn't use it.
 
