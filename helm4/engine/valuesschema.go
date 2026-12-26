@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"github.com/mitchellh/copystructure"
+	"slices"
 	"strings"
 
 	commonutil "helm.sh/helm/v4/pkg/chart/common/util"
@@ -10,6 +11,7 @@ import (
 	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/valuesschema/refused"
 )
 
 // validateValuesSchema validates coalesced values against every schema in the chart tree, keeping
@@ -78,8 +80,9 @@ func validateValuesSchema(chrt *chart.Chart, values map[string]any) error {
 		return nil
 	}
 
-	if v := validateTree(work, coalesced, false); v != "" {
-		return fmt.Errorf("%w: %s", helmconfig.ErrValuesSchema, v)
+	if v, fields := validateTree(work, coalesced); v != "" {
+		return &helmconfig.ValuesSchemaError{Err: fmt.Errorf("%w: %s", helmconfig.ErrValuesSchema, v),
+			Fields: fields.Fields, Total: fields.Total, GlobalNotAllowed: fields.Global}
 	}
 	return nil
 }
@@ -93,14 +96,14 @@ func validateValuesSchema(chrt *chart.Chart, values map[string]any) error {
 // chartutil/jsonschema.go:101 and this mirrors it; what it does not mirror is the concatenation
 // that loses the type.
 //
-// Returns "" for agreement, or a description naming the chart.
+// Returns "" for agreement, or a description naming the chart, and the fields it is about.
 //
-// isDependency says whether chrt is a SUBCHART, and it is threaded through because the advice
-// differs by it — see describeSchemaFailure. The top-level call passes false.
-func validateTree(chrt *chart.Chart, values map[string]any, isDependency bool) string {
+// under is the way of names to a SUBCHART, empty for the top-level chart. It leads the fields' paths, and
+// the advice differs by it — see describeSchemaFailure.
+func validateTree(chrt *chart.Chart, values map[string]any, under ...string) (string, refused.Result) {
 	if chrt.Schema != nil {
 		if err := commonutil.ValidateAgainstSingleSchema(values, chrt.Schema); err != nil {
-			return describeSchemaFailure(chrt.Name(), err, isDependency)
+			return describeSchemaFailure(chrt.Name(), err, len(under) > 0), refused.Fields(values, chrt.Schema, under...)
 		}
 	}
 	for _, sub := range chrt.Dependencies() {
@@ -114,11 +117,11 @@ func validateTree(chrt *chart.Chart, values map[string]any, isDependency bool) s
 			// than a schema violation, and it is not what ErrValuesSchema is for. Left to helm.
 			continue
 		}
-		if v := validateTree(sub, subValues, true); v != "" {
-			return v
+		if v, fields := validateTree(sub, subValues, slices.Concat(under, []string{sub.Name()})...); v != "" {
+			return v, fields
 		}
 	}
-	return ""
+	return "", refused.Result{}
 }
 
 // describeSchemaFailure turns helm's validation error into a sentence a chart author can act on.

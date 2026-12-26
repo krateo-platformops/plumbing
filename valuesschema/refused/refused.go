@@ -36,6 +36,9 @@ type Result struct {
 	Global bool                // the key `global` itself isn't allowed; it isn't in Fields
 }
 
+// validate is the library's check; tests replace it.
+var validate = (*jsonschema.Schema).Validate
+
 // Fields checks values against schema once more and names what is refused. prefix goes in front of every path: the
 // names of the subcharts that lead to values.
 //
@@ -60,7 +63,7 @@ func Fields(values map[string]any, schema []byte, prefix ...string) (res Result)
 	if err != nil {
 		return Result{}
 	}
-	verr, ok := s.Validate(values).(*jsonschema.ValidationError)
+	verr, ok := validate(s, values).(*jsonschema.ValidationError)
 	if !ok {
 		return Result{}
 	}
@@ -134,6 +137,10 @@ func (w *walk) collect(e *jsonschema.ValidationError) {
 		w.add(at, helm.RefusedNotAllowed)
 		return
 	case *kind.PropertyNames:
+		if len(at) == 0 && k.Property == global {
+			w.global = true
+			return
+		}
 		w.add(at, helm.RefusedNotAllowed)
 		return
 	case *kind.Contains, *kind.MinContains, *kind.MaxContains, *kind.Not:

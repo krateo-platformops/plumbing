@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/plumbing/helm"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 const schema = `{
@@ -93,6 +94,13 @@ func TestFieldsGlobal(t *testing.T) {
 	if got = Fields(obj{"global": 1}, []byte(`{"properties":{"global":false}}`)); !got.Global || got.Total != 0 {
 		t.Errorf("global refused by its own schema: %+v", got)
 	}
+	names := []byte(`{"propertyNames":{"enum":["name"]}}`)
+	if got = Fields(obj{"global": obj{}, "name": "web"}, names); !got.Global || got.Total != 0 {
+		t.Errorf("global refused by its name: %+v", got)
+	}
+	if got = Fields(obj{"global": obj{}, "x": 1}, names); !got.Global || !reflect.DeepEqual(got.Fields, []helm.RefusedField{f("", helm.RefusedNotAllowed)}) {
+		t.Errorf("global and another refused by their names: %+v", got)
+	}
 }
 
 func TestFieldsPrefix(t *testing.T) {
@@ -117,22 +125,27 @@ func TestFieldsLimits(t *testing.T) {
 	}
 }
 
-type panics struct{}
-
-func (panics) String() string { panic("no") }
-
 // Whatever this check can't do, the caller keeps the refusal it already has.
 func TestFieldsNothingToName(t *testing.T) {
 	for name, s := range map[string]string{
-		"not JSON":                "{",
-		"not a schema":            `{"type": 5}`,
-		"a reference to a host":   `{"$ref": "https://example.com/s.json"}`,
-		"a reference to a file":   `{"$ref": "file:///etc/hosts"}`,
-		"a reference to a urn":    `{"$ref": "urn:x:y"}`,
-		"a value that isn't JSON": `{"properties": {"v": {"type": "string"}}}`,
+		"not JSON":              "{",
+		"not a schema":          `{"type": 5}`,
+		"a reference to a host": `{"$ref": "https://example.com/s.json"}`,
+		"a reference to a file": `{"$ref": "file:///etc/hosts"}`,
+		"a reference to a urn":  `{"$ref": "urn:x:y"}`,
 	} {
-		if got := Fields(obj{"v": panics{}}, []byte(s)); name != "a value that isn't JSON" && !reflect.DeepEqual(got, Result{}) {
+		if got := Fields(obj{"v": 1}, []byte(s)); !reflect.DeepEqual(got, Result{}) {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// A panic in the check ends in the empty result: a list that is changed while it is read can cause one, and so can a
+// fault in the library.
+func TestFieldsPanic(t *testing.T) {
+	validate = func(*jsonschema.Schema, any) error { panic("SENTINEL") }
+	defer func() { validate = (*jsonschema.Schema).Validate }()
+	if got := Fields(obj{}, []byte(schema)); !reflect.DeepEqual(got, Result{}) {
+		t.Errorf("%+v", got)
 	}
 }

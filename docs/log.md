@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — helm4/engine: a refused chart schema names its fields, as in helm/v3 (additive)**:
+  `*helm.ValuesSchemaError` with the same fields and the same text. In both, a `global` that is refused by `propertyNames` counts as `GlobalNotAllowed` too.
+
 - **2026-12-26 — helm/v3: a strict Build decodes an OpenAPI document once, not on every pass**:
   Before each Build, Helm asks for every kind whether the API server checks unknown fields itself. The documents were kept, but every pass decoded them again under a lock of the whole process, so concurrent passes waited for each other. The answer "yes" is now kept with the hash of its document (`fieldsupport.go`). The root document is still read for every Build, so a changed document is asked again at once.
 
