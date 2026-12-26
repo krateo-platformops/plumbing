@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — helm/v3: a refused chart schema names its fields (additive)**:
+  A failure of `values.schema.json` is now a `*helm.ValuesSchemaError`: `Fields` has a JSON pointer and a kind of fault (`wrongType`, `missing`, `notAllowed`, …) for each, `Total` how many there are (core-provider#1085). `errors.Is(err, ErrValuesSchema)` and the text are unchanged. Helm's check still decides; after a refusal the new package `valuesschema/refused` evaluates the same schema once more to learn where, and opens no address for it. A path holds only names that the schema declares and ends at the parent of a key that somebody chose. When the schema can't be evaluated, the list is empty. `GlobalNotAllowed` says apart that the chart refuses the key `global`, which Helm adds itself for a subchart. The check stops at the first chart that refuses, so the list is about that chart. `helm4/engine` follows once its `go.mod` can require this version.
+
 - **2026-12-26 — helm4/engine: objects of another release are named, and a release forgets an object that is gone (additive)**:
   The engine now does what `helm/v3` does since v1.152.0: `Foreign` and `ForeignUnread` (core-provider#1075), `GoneDeletions` (core-provider#1083). One difference: the engine doesn't write over an object that it couldn't read, so such a pass fails, and its result counts the object.
 

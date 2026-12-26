@@ -985,6 +985,52 @@ const (
 // thing helm's wording has already changed under this repo once.
 var ErrValuesSchema = errors.New("chart values do not satisfy the chart's values.schema.json")
 
+// ValuesSchemaError is the refusal behind ErrValuesSchema, with the fields it is about. errors.Is(err,
+// ErrValuesSchema) holds for it, and its text is Err's.
+//
+// What was checked are the values merged with the chart's defaults, so a refused field may come from the chart's
+// values.yaml and not from the person who installs it.
+//
+// The check stops at the first chart of the tree that refuses its values. Fields and Total are about that chart only.
+type ValuesSchemaError struct {
+	Err error
+
+	// Fields is ordered by path, then fault. It is empty when no field can be named; the values are refused all the
+	// same. It is limited (valuesschema/refused.MaxFields).
+	Fields []RefusedField
+	// Total is how many entries Fields would have without the limit.
+	Total int
+	// GlobalNotAllowed: the chart doesn't allow the key `global`. That is not in Fields, because Helm gives a
+	// `global` to every subchart, and a platform may give one to the chart: whoever knows what the person wrote
+	// decides whether it is their fault.
+	GlobalNotAllowed bool
+}
+
+func (e *ValuesSchemaError) Error() string { return e.Err.Error() }
+func (e *ValuesSchemaError) Unwrap() error { return e.Err }
+
+// RefusedField is one fault in the values.
+type RefusedField struct {
+	// Path is a JSON pointer (RFC 6901) from the top of the values; a subchart's field starts with the name that the
+	// subchart has there. It holds only names that the schema declares: a key that somebody chose isn't in it, and
+	// the path then ends at the parent.
+	Path  string
+	Fault RefusedFault
+}
+
+// RefusedFault says what is wrong with a field. The list is closed.
+type RefusedFault string
+
+const (
+	RefusedWrongType   RefusedFault = "wrongType"
+	RefusedMissing     RefusedFault = "missing"     // Path is the missing field
+	RefusedNotAllowed  RefusedFault = "notAllowed"  // Path is the parent
+	RefusedOutOfRange  RefusedFault = "outOfRange"  // a number, a length or a count
+	RefusedWrongFormat RefusedFault = "wrongFormat" // a format or a pattern
+	RefusedNotInList   RefusedFault = "notInList"   // not one of the permitted values
+	RefusedOther       RefusedFault = "other"       // among them: none of several permitted forms fits
+)
+
 // ErrTemplateExecution marks a render that failed INSIDE the chart's templates: a `fail` or
 // `required` the chart calls on purpose, or a template error such as a nil pointer. Like
 // ErrValuesSchema it is a property of the chart and the values it was given, so a consumer can
