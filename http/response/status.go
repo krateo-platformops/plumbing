@@ -166,7 +166,8 @@ type StatusCause struct {
 	Message string `json:"message,omitempty"`
 	// The field of the resource that has caused this error, as named by its
 	// JSON serialization. May include dot and postfix notation for nested
-	// attributes.
+	// attributes. The refusal of a chart's values by its schema carries a JSON
+	// pointer (RFC 6901) here.
 	Field string `json:"field,omitempty"`
 }
 

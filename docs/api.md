@@ -56,6 +56,7 @@ derived from the actual package docs and code.
 | `versionname` | Leaf package (standard library only) deriving Kubernetes CRD version names: `Normalize` (crdgen's rule: lowercase, runs of non-alphanumerics → `-`, trimmed, `v` prefixed when it starts with a digit) and `ForChart(chartVersion)` = `Normalize("v" + chartVersion)`, the name core-provider serves for a chart version (`v1.0.0` → `vv1-0-0`; core-provider#591). |
 | `crdgen/schemas` | JSON-Schema resolution primitives and type-name constants used by the transpiler. |
 | `valuesschema` | `Infer(fs.FS, dir)` — a JSON Schema for a chart that ships no values.schema.json, from its values.yaml files (`RulesVersion`, typed `Report` of `Finding`s); `cmd/values-schema` is its CLI. |
+| `valuesschema/refused` | `Fields(values, schema, prefix...)` — the fields that a JSON schema refuses, as JSON pointers with a kind of fault; only names that the schema declares, never a value. `helm/v3` fills `helm.ValuesSchemaError` with it. |
 
 ## Identity, endpoints, auth
 
