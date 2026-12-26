@@ -550,7 +550,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 
 	// 6. Decide what the merge changed, child by child (judgeMerge).
 	judged := judgeMerge(res, current, target, liveObj, absent, owned, cfg)
-	changed := releaseChanged(judged.Created, judged.Deleted, judged.PatchedUpdated, judged.keptTotal, stale.total())
+	changed := releaseChanged(judged.Created, judged.Deleted, judged.PatchedUpdated, judged.keptTotal+judged.goneTotal, stale.total())
 
 	result := judged.ReconcileResult
 	result.Changed = changed
@@ -618,11 +618,11 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 }
 
 // mergeJudgement is what a self-heal merge changed, judged child by child: the counts, the capped
-// names and paths, the kept deletions and the uncapped verdicts of a ReconcileResult, plus the number
-// of kept deletions, which count toward a change.
+// names and paths, the kept deletions and the uncapped verdicts of a ReconcileResult, plus the numbers
+// of kept deletions and of objects already gone, which count toward a change.
 type mergeJudgement struct {
 	*helmconfig.ReconcileResult
-	keptTotal int
+	keptTotal, goneTotal int
 }
 
 // judgeMerge is step 6 of Reconcile for one merge: from helm's result, the targets refreshed by the
@@ -706,8 +706,9 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 	// reports success (krateo-autopilot on a test installation, 2026-11-08: four objects dropped from the
 	// render, all kept, revision 117 for good). See keptDeletions for why a FAILED deletion is not
 	// counted.
-	keptKeys, notDoneKeys, unknownKeys := pendingDeletions(current, target, res.Deleted, getLive)
-	kept := cappedSet(keptKeys, maxChangedObjects)
+	// The same holds for an object somebody else deleted before helm came to it (core-provider#1083).
+	keptKeys, goneKeys, notDoneKeys, unknownKeys := pendingDeletions(current, target, res.Deleted, getLive)
+	kept, gone := cappedSet(keptKeys, maxChangedObjects), cappedSet(goneKeys, maxChangedObjects)
 
 	result := &helmconfig.ReconcileResult{
 		Created:               created,
@@ -719,6 +720,8 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 		ChangedObjectsOmitted: changedObjects.omitted,
 		KeptDeletions:         kept.names,
 		KeptDeletionsOmitted:  kept.omitted,
+		GoneDeletions:         gone.names,
+		GoneDeletionsOmitted:  gone.omitted,
 	}
 	// Uncapped, one entry per child the merge changed (plumbing#106). Built from the same
 	// before/after objects and the same deletion reads as the counts above.
@@ -727,7 +730,7 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 		live: liveObj, absent: absent, owned: owned, kept: keptKeys, notDone: notDoneKeys, unknown: unknownKeys,
 		force: cfg.Force, contentKeys: contentKeysOf(cfg),
 	})
-	return mergeJudgement{ReconcileResult: result, keptTotal: kept.total()}
+	return mergeJudgement{ReconcileResult: result, keptTotal: kept.total(), goneTotal: gone.total()}
 }
 
 // childWouldChange reports whether applying the rendered target to this live child would actually
@@ -1421,36 +1424,40 @@ func intendedDeletions(current, target kube.ResourceList, limit int) *changedObj
 // Upgrade, which writes a revision whose manifest no longer lists the object: helm would forget it,
 // and the next pass would have nothing left to retry. Left out, the object stays in the release, the
 // next pass asks to delete it again, and the shortfall stays visible as intendedDeletions > deleted.
-// An object already gone (NotFound) is not kept either.
+// An object already gone (NotFound) is not kept either; it is counted apart (pendingDeletions).
 //
 // get reads the live object; production passes getLive. It is a parameter so the decision is tested
 // without a cluster, as the package does for filterLiveJobs and classifyApply.
 func keptDeletions(current, target, deleted kube.ResourceList, get func(*resource.Info) (runtime.Object, error), limit int) *changedObjectSet {
-	kept, _, _ := pendingDeletions(current, target, deleted, get)
+	kept, _, _, _ := pendingDeletions(current, target, deleted, get)
 	return cappedSet(kept, limit)
 }
 
 // pendingDeletions sorts the intended deletions helm did not perform, uncapped (plumbing#106):
-// kept is what keptDeletions names; notDone is the rest whose live object was read and is not
-// kept, so its delete failed or never ran; unknown is those whose read failed with anything but
-// NotFound, so nothing can be said about them. One read per object, shared by all three, so the
-// audit verdicts and the Changed decision see the same answer. An object already gone (NotFound)
-// is in none. Only kept counts toward Changed, for the reasons keptDeletions gives.
+// kept is what keptDeletions names; gone is those the API server says do not exist; notDone is the
+// rest whose live object was read and is not kept, so its delete failed or never ran; unknown is
+// those whose read failed with anything but NotFound, so nothing can be said about them. One read
+// per object, shared by all four, so the audit verdicts and the Changed decision see the same
+// answer. A 404 for the whole path (its kind or version is not served) is in none: it does not say
+// that the object is gone. Kept and gone count toward Changed: neither has a delete to retry.
 //
 // get refreshes info.Object to the live object (getLive does), so a caller reading current
 // afterwards sees the live uid.
-func pendingDeletions(current, target, deleted kube.ResourceList, get func(*resource.Info) (runtime.Object, error)) (kept, notDone, unknown []string) {
-	gone := make(map[string]bool, len(deleted))
+func pendingDeletions(current, target, deleted kube.ResourceList, get func(*resource.Info) (runtime.Object, error)) (kept, gone, notDone, unknown []string) {
+	done := make(map[string]bool, len(deleted))
 	for _, info := range deleted {
-		gone[infoKey(info)] = true
+		done[infoKey(info)] = true
 	}
 	for _, info := range current.Difference(target) {
 		key := infoKey(info)
-		if gone[key] {
+		if done[key] {
 			continue
 		}
 		obj, err := get(info)
 		if apierrors.IsNotFound(err) {
+			if !apierrors.IsUnexpectedServerError(err) {
+				gone = append(gone, key)
+			}
 			continue
 		}
 		if err != nil || obj == nil {
@@ -1468,7 +1475,7 @@ func pendingDeletions(current, target, deleted kube.ResourceList, get func(*reso
 			notDone = append(notDone, key)
 		}
 	}
-	return kept, notDone, unknown
+	return kept, gone, notDone, unknown
 }
 
 // cappedSet is the capped, deduplicated diagnostic list of keys.
@@ -1493,8 +1500,8 @@ func getLive(info *resource.Info) (runtime.Object, error) {
 func (s *changedObjectSet) total() int { return len(s.names) + s.omitted }
 
 // releaseChanged is step 6's verdict: whether the release must be re-recorded by a real Upgrade.
-// kept counts deletions helm skipped because the object is kept (keptDeletions): the cluster needs
-// nothing, the release does.
+// kept counts the deletions helm skipped because the object is kept or already gone (pendingDeletions):
+// the cluster needs nothing, the release does.
 func releaseChanged(created, deleted, patched, kept, stale int) bool {
 	return created > 0 || deleted > 0 || patched > 0 || kept > 0 || stale > 0
 }

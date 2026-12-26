@@ -839,3 +839,5 @@ RBAC as sets, a top-level empty list) are documented, and the parity test pins e
   pgutil.
 - **pre-v1.0.0**: utility-belt era (`v0.x`) — jqutil, maps, endpoints, jwtutil,
   shortid and friends accumulated as the platform services were extracted.
+
+- **`helm/v3`: a release forgets an object that is gone and no longer rendered (core-provider#1083).** `Reconcile` counted what it deletes and what stays because of `helm.sh/resource-policy: keep` as a change, but not an object that somebody else had already deleted. So no revision was written, and the stored manifest listed the object until the next change. It counts now, and `ReconcileResult.GoneDeletions` names it. A 404 for a path that nobody serves doesn't count, and neither does an object that can't be read.

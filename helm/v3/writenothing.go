@@ -232,8 +232,8 @@ func (c *client) writeNothingResult(stored *helmconfig.Release, res *kube.Result
 			patches.add(key)
 		}
 	}
-	// Kept deletions change the release record (a new revision), not any child.
-	kept, _, _ := pendingDeletions(current, target, res.Deleted, getLive)
+	// Kept and already gone deletions change the release record (a new revision), not any child.
+	kept, gone, _, _ := pendingDeletions(current, target, res.Deleted, getLive)
 
 	r := &helmconfig.ReconcileResult{
 		WriteWithheld:                true,
@@ -252,7 +252,7 @@ func (c *client) writeNothingResult(stored *helmconfig.Release, res *kube.Result
 		StaleManifestVersionsOmitted: stale.omitted,
 		ChangedJobTemplates:          jobs.templateChanged,
 	}
-	r.WouldChange = r.WouldCreate+r.WouldDelete+r.WouldPatch > 0 || len(kept) > 0 || stale.total() > 0 ||
+	r.WouldChange = r.WouldCreate+r.WouldDelete+r.WouldPatch > 0 || len(kept)+len(gone) > 0 || stale.total() > 0 ||
 		stored.Status == helmconfig.StatusFailed
 
 	var errs []error
