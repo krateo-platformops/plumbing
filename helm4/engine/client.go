@@ -339,7 +339,7 @@ func (c *client) Install(ctx context.Context, releaseName string, chartRef strin
 	}
 
 	var rel *helmconfig.Release
-	var obs writeObserver
+	obs := writeObserver{release: releaseName, namespace: namespace}
 	err := c.retryOnStaleMapping(ctx, "install", namespace, c.restConfig, cfg.ActionConfig,
 		func(ac *action.Configuration) error {
 			obs.attach(c, ac)
@@ -440,7 +440,7 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 	}
 
 	var rel *release.Release
-	var obs writeObserver
+	obs := writeObserver{release: releaseName, namespace: c.namespace}
 	err = c.retryOnStaleMapping(ctx, "upgrade", c.namespace, c.restConfig, cfg.ActionConfig,
 		func(ac *action.Configuration) error {
 			obs.attach(c, ac)
@@ -496,7 +496,7 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 
 func (c *client) Uninstall(ctx context.Context, releaseName string, cfg *helmconfig.UninstallConfig) (*helmconfig.OperationResult, error) {
 	// Uninstall resolves kinds to delete the release's resources, so it can hit a stale mapper too.
-	var obs writeObserver
+	obs := writeObserver{release: releaseName, namespace: c.namespace}
 	var rel *release.Release
 	var manifest kube.ResourceList
 	err := c.retryOnStaleMapping(ctx, "uninstall", c.namespace, c.restConfig, nil,
@@ -542,7 +542,7 @@ func (c *client) Rollback(ctx context.Context, releaseName string, cfg *helmconf
 	// Its writes are observed like Upgrade's (plumbing#139): a rollback re-applies a manifest, so it
 	// creates, patches and deletes children, and a caller recording one audit record per child write
 	// must see them.
-	var obs writeObserver
+	obs := writeObserver{release: releaseName, namespace: c.namespace}
 	var notServed []string
 	err := c.retryOnStaleMapping(ctx, "rollback", c.namespace, c.restConfig, nil,
 		func(ac *action.Configuration) error {

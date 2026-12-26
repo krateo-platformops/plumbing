@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — helm4/engine: objects of another release are named, and a release forgets an object that is gone (additive)**:
+  The engine now does what `helm/v3` does since v1.152.0: `Foreign` and `ForeignUnread` (core-provider#1075), `GoneDeletions` (core-provider#1083). One difference: the engine doesn't write over an object that it couldn't read, so such a pass fails, and its result counts the object.
+
 - **2026-12-26 — helm/v3: a release forgets an object that is gone and no longer rendered (additive)**:
   `Reconcile` counted what it deletes and what stays because of `helm.sh/resource-policy: keep` as a change, but not an object that something else had already deleted. No revision was written, and the stored manifest listed the object until the next change (core-provider#1083). It counts now, and `ReconcileResult.GoneDeletions` names it. A 404 for a path that nobody serves doesn't count, and an object that can't be read stays in the release.
 

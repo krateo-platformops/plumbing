@@ -69,7 +69,7 @@ import (
 //     than reimplementing hook handling). Step 5 already converged the cluster,
 //     so this Upgrade is a near-no-op re-apply.
 //  8. If NOT changed, return Changed:false — no Releases write, no hooks.
-func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cfg *helmconfig.UpgradeConfig) (*helmconfig.ReconcileResult, error) {
+func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cfg *helmconfig.UpgradeConfig) (reported *helmconfig.ReconcileResult, err error) {
 	if cfg == nil {
 		cfg = &helmconfig.UpgradeConfig{}
 	}
@@ -208,6 +208,14 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 			liveTrace[key][ann] = v
 		}
 	}
+	// Whatever this pass returns below names what it found here: a write replaces the marks.
+	foreign := foreignObjects(target, liveObj, releaseName, c.namespace)
+	defer func() {
+		if reported != nil {
+			reported.Foreign = helmconfig.MergeForeign(foreign, reported.Foreign...)
+			reported.ForeignUnread = len(unread)
+		}
+	}()
 
 	// 4.5. Neutralize the volatile trace-context stamps. The helm post-renderer stamps a FRESH
 	// krateo.io/traceparent — and krateo.io/tracestate when the trace carries vendor state — on
@@ -503,7 +511,7 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 
 	// 6. Decide what the merge changed, child by child (judgeMerge).
 	judged := judgeMerge(res, current, target, liveObj, absent, owned, cfg)
-	changed := releaseChanged(judged.Created, judged.Deleted, judged.PatchedUpdated, judged.keptTotal, stale.total())
+	changed := releaseChanged(judged.Created, judged.Deleted, judged.PatchedUpdated, judged.keptTotal+judged.goneTotal, stale.total())
 
 	result := judged.ReconcileResult
 	result.Changed = changed
@@ -571,11 +579,11 @@ func (c *client) Reconcile(ctx context.Context, releaseName, chartRef string, cf
 }
 
 // mergeJudgement is what a self-heal merge changed, judged child by child: the counts, the capped
-// names and paths, the kept deletions and the uncapped verdicts of a ReconcileResult, plus the number
-// of kept deletions, which count toward a change.
+// names and paths, the kept deletions and the uncapped verdicts of a ReconcileResult, plus the numbers
+// of kept deletions and of objects already gone, which count toward a change.
 type mergeJudgement struct {
 	*helmconfig.ReconcileResult
-	keptTotal int
+	keptTotal, goneTotal int
 }
 
 // judgeMerge is step 6 of Reconcile for one merge: from helm's result, the targets refreshed by the
@@ -659,8 +667,9 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 	// reports success (krateo-autopilot on a test installation, 2026-11-08: four objects dropped from the
 	// render, all kept, revision 117 for good). See keptDeletions for why a FAILED deletion is not
 	// counted.
-	keptKeys, notDoneKeys, unknownKeys := pendingDeletions(current, target, res.Deleted, getLive)
-	kept := cappedSet(keptKeys, maxChangedObjects)
+	// The same holds for an object somebody else deleted before helm came to it (core-provider#1083).
+	keptKeys, goneKeys, notDoneKeys, unknownKeys := pendingDeletions(current, target, res.Deleted, getLive)
+	kept, gone := cappedSet(keptKeys, maxChangedObjects), cappedSet(goneKeys, maxChangedObjects)
 
 	result := &helmconfig.ReconcileResult{
 		Created:               created,
@@ -672,6 +681,8 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 		ChangedObjectsOmitted: changedObjects.omitted,
 		KeptDeletions:         kept.names,
 		KeptDeletionsOmitted:  kept.omitted,
+		GoneDeletions:         gone.names,
+		GoneDeletionsOmitted:  gone.omitted,
 	}
 	// Uncapped, one entry per child the merge changed (plumbing#106). Built from the same
 	// before/after objects and the same deletion reads as the counts above.
@@ -679,7 +690,7 @@ func judgeMerge(res *kube.Result, current, target kube.ResourceList, liveObj map
 		target: target, created: res.Created, updated: res.Updated, deleted: res.Deleted, current: current,
 		live: liveObj, absent: absent, owned: owned, kept: keptKeys, notDone: notDoneKeys, unknown: unknownKeys,
 	})
-	return mergeJudgement{ReconcileResult: result, keptTotal: kept.total()}
+	return mergeJudgement{ReconcileResult: result, keptTotal: kept.total(), goneTotal: gone.total()}
 }
 
 // desiredStateChange names what the request changes against the stored release, or "" when it asks
@@ -921,8 +932,8 @@ func classifyApply(res *kube.Result, err error) (applyErr error, abort bool) {
 }
 
 // releaseChanged is step 6's verdict: whether the release must be re-recorded by a real Upgrade.
-// kept counts deletions helm skipped because the object is kept (keptDeletions): the cluster needs
-// nothing, the release does.
+// kept counts the deletions helm skipped because the object is kept or already gone (pendingDeletions):
+// the cluster needs nothing, the release does.
 func releaseChanged(created, deleted, patched, kept, stale int) bool {
 	return created > 0 || deleted > 0 || patched > 0 || kept > 0 || stale > 0
 }
@@ -978,5 +989,6 @@ func foldOperation(r *helmconfig.ReconcileResult, op *helmconfig.OperationResult
 	sort.SliceStable(r.Objects, func(i, j int) bool { return verdictKey(r.Objects[i]) < verdictKey(r.Objects[j]) })
 	r.ObjectsComplete = r.ObjectsComplete && op.ObjectsComplete
 	r.ObjectsNotAttempted += op.ObjectsNotAttempted
+	r.Foreign = helmconfig.MergeForeign(r.Foreign, op.Foreign...)
 	r.Hooks = append(r.Hooks, op.Hooks...)
 }
