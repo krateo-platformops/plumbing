@@ -72,6 +72,17 @@
 // a server message. New makes an error of fixed words for a package variable that works with errors.Is.
 // NewError is for the rare text that has a part that was checked.
 //
+// # Naming objects: use Newf and Withf
+//
+// Newf and Withf take fixed words with a place, "{}", for each argument. An argument is made with Of, which
+// accepts a closed set of types: an Object, a namespaced name or a list of them, a group with its kind or
+// resource, a chart file, an integer, a duration. A string does not build.
+//
+//	return errortext.Withf(err, "reading {} on the target", errortext.Of(obj))
+//
+// A sentinel made with New has a Withf method of its own: errors.Is finds the sentinel and the cause. Name
+// only objects the program itself asked for or found; the type of an argument does not prove that.
+//
 // # An object that is not known
 //
 // An Object with an empty Kind says that the caller does not know what the request was about. The kind
