@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — helm/v3: a release forgets an object that is gone and no longer rendered (additive)**:
+  `Reconcile` counted what it deletes and what stays because of `helm.sh/resource-policy: keep` as a change, but not an object that something else had already deleted. No revision was written, and the stored manifest listed the object until the next change (core-provider#1083). It counts now, and `ReconcileResult.GoneDeletions` names it. A 404 for a path that nobody serves doesn't count, and an object that can't be read stays in the release.
+
 - **2026-12-25 — kubeutil/dynamicwatch: a watch can be ended (additive)**:
   `Registry.Unwatch(ctx, gvk)`. A watch on a Kind whose CRD was deleted retried for the life of the process and logged an error each time (plumbing#240). `Unwatch` removes the informer from the cache; `EnsureWatch` registers the Kind anew when it comes back. The cache is shared: call it only when the Kind is gone or nobody else watches it. Nothing changes for a caller that doesn't use it.
 
@@ -839,5 +842,3 @@ RBAC as sets, a top-level empty list) are documented, and the parity test pins e
   pgutil.
 - **pre-v1.0.0**: utility-belt era (`v0.x`) — jqutil, maps, endpoints, jwtutil,
   shortid and friends accumulated as the platform services were extracted.
-
-- **`helm/v3`: a release forgets an object that is gone and no longer rendered (core-provider#1083).** `Reconcile` counted what it deletes and what stays because of `helm.sh/resource-policy: keep` as a change, but not an object that somebody else had already deleted. So no revision was written, and the stored manifest listed the object until the next change. It counts now, and `ReconcileResult.GoneDeletions` names it. A 404 for a path that nobody serves doesn't count, and neither does an object that can't be read.
