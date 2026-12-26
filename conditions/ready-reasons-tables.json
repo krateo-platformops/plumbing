@@ -4,7 +4,7 @@
     "module": "github.com/krateo-platformops/plumbing",
     "package": "conditions"
   },
-  "tablesDigest": "sha256:8280556a23f6632d919f36f4aea79ea087484700c1ef5adc6a48a15157be964c",
+  "tablesDigest": "sha256:bab6ecc7a64887cfa9fa51a01100f13c87df31fada1c97556eed0d718bbd9b4a",
   "terminal": [
     {
       "reason": "AuthorizationDenied",
@@ -113,6 +113,10 @@
     {
       "reason": "NoIdentifierRecorded",
       "needsFalse": false
+    },
+    {
+      "reason": "PaginationNotWalkable",
+      "needsFalse": true
     },
     {
       "reason": "RecoveryWithheldByPolicy",

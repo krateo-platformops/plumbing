@@ -30,9 +30,9 @@
   {
     "writer": "rest-dynamic-controller",
     "repo": "krateo-platformops/oasgen-provider",
-    "tag": "1.12.0",
+    "tag": "1.24.0",
     "path": "go/rest-dynamic-controller/docs/ready-reasons.json",
-    "sha256": "b6920b587e7d3b6e012a8d12f896f54c565bcd1d7b30852f366a92d55d7fe490"
+    "sha256": "8b343f4edcc5a52803a2c77dd363d1ac66a1acefaaf3b6baa96619d2e8900f9d"
   },
   {
     "writer": "unstructured-runtime",
