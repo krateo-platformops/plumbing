@@ -26,7 +26,7 @@ const (
 // path is shown as "?" as a whole.
 type File string
 
-var plainPath = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,120}$`)
+var chartFilePath = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,120}$`)
 
 // Nameable is the closed set of types that [Of] accepts. There is no plain string in it, no error and no
 // fmt.Stringer: the author says with the type what a part is.
@@ -69,7 +69,7 @@ func Of[T Nameable](v T) Arg {
 	case Object:
 		return Arg{text: strings.Join(nonEmpty(cleanName(x.Kind), nsName(x.Namespace, x.Name)), " "), secret: x.isSecret()}
 	case File:
-		if plainPath.MatchString(string(x)) {
+		if chartFilePath.MatchString(string(x)) {
 			return Arg{text: string(x)}
 		}
 		return Arg{}
