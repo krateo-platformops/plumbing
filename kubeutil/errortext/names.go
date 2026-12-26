@@ -59,6 +59,9 @@ type Arg struct {
 //
 // Every name is cleaned to the characters a Kubernetes name can hold and limited in length.
 //
+// Name a Secret with an Object: a NamespacedName and a list carry no kind, so the error can't remember that it
+// is about a Secret.
+//
 // THE TYPE DOES NOT PROVE WHERE A NAME COMES FROM. Pass only the names of objects the program itself asked
 // for or found, never something that was read from the contents of an object.
 func Of[T Nameable](v T) Arg {
@@ -118,7 +121,7 @@ func Withf(err error, words fixed, args ...Arg) error {
 
 // Withf returns an error for one case of e, a sentinel made with [New]: the text is the text of e, the
 // words with their arguments (see [Newf]) and the public text of cause, joined by ": ". errors.Is finds
-// both e and cause; Unwrap gives one error that holds the two.
+// both e and cause; following Unwrap leads to cause.
 //
 // A nil cause is a case without one: the result is still an error, unlike that of the function [Withf].
 //
@@ -138,10 +141,21 @@ func (e *Error) Withf(cause error, words fixed, args ...Arg) error {
 		return &Error{public: cut(text, MaxLength), private: e, secret: secret, unrec: e.unrec}
 	}
 	w := withText(cause, text, secret)
-	w.private = errors.Join(e, cause)
-	w.unrec = w.unrec || e.unrec
+	w.private = &sentinelCase{sentinel: e, cause: cause}
 	return w
 }
+
+// sentinelCase is the original of an error made by the method [Error.Withf]. To a reader that follows
+// Unwrap it is a wrapper of the cause and nothing else, so the chain ends at the cause's own type;
+// errors.Is finds the sentinel as well.
+type sentinelCase struct {
+	sentinel *Error
+	cause    error
+}
+
+func (c *sentinelCase) Error() string        { return c.cause.Error() }
+func (c *sentinelCase) Unwrap() error        { return c.cause }
+func (c *sentinelCase) Is(target error) bool { return errors.Is(c.sentinel, target) }
 
 // fill puts the arguments into their places and reports whether one of them names a Secret.
 func fill(words fixed, args []Arg) (string, bool) {

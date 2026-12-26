@@ -33,7 +33,7 @@ func New(text fixed) *Error {
 // result go on into err, however many times it was wrapped with With.
 // A tree over the budget is not read: the text says that it has too many parts. When the text is longer
 // than [MaxLength] the words and the text are cut, never the sentence "further errors are not shown
-// here". Empty words add nothing.
+// here"; long words leave at least 200 bytes for the text of err. Empty words add nothing.
 //
 // USE With, NOT fmt.Errorf, TO ADD WORDS. The words of a wrapper made by fmt.Errorf("reading x: %w", err)
 // are dropped from the public text, because they may hold anything:
@@ -50,6 +50,9 @@ func With(err error, text fixed) error {
 	return withText(err, string(text), false)
 }
 
+// causeRoom is what stays free for the text of the cause when long words don't fit together with it.
+const causeRoom = 200
+
 // withText is With for words that were checked: err is not nil. secret says that the words name a Secret.
 func withText(err error, t string, secret bool) *Error {
 	inner, cl := render(err, Object{}, "", applyOptions(nil))
@@ -63,11 +66,15 @@ func withText(err error, t string, secret bool) *Error {
 	if strings.HasSuffix(inner, tail) {
 		core, further = strings.TrimSuffix(inner, tail), true
 	}
-	joined := t + ": " + core
+	room := MaxLength
 	if further {
-		joined = cut(joined, MaxLength-len(tail)) + tail
-	} else {
-		joined = cut(joined, MaxLength)
+		room -= len(tail)
+	}
+	const sep = ": "
+	joined := cut(t, room-len(sep)-min(len(core), causeRoom)) + sep + core
+	joined = cut(joined, room)
+	if further {
+		joined += tail
 	}
 	return &Error{public: joined, private: err, secret: secret, unrec: unrec}
 }

@@ -153,8 +153,12 @@ func TestSentinelWithf(t *testing.T) {
 	if !errors.Is(err, sentinel) || !errors.Is(err, cause) || !apierrors.IsConflict(err) {
 		t.Error("the sentinel and the cause must both be found")
 	}
-	if errors.Unwrap(err) == nil {
-		t.Error("Unwrap must give one error")
+	last := err
+	for next := errors.Unwrap(last); next != nil; next = errors.Unwrap(last) {
+		last = next
+	}
+	if last != error(cause) {
+		t.Errorf("following Unwrap ends at %T, want the cause", last)
 	}
 	if found := seenIn(fmt.Sprintf("%v %+v %#v %q", err, err, err, err), marker); len(found) > 0 {
 		t.Errorf("the text of the cause is in %q", err)
@@ -216,5 +220,34 @@ func TestWithfRemembers(t *testing.T) {
 	// also when the argument has no place in the words
 	if got := FullText(Withf(cause, "reading", secret), Object{Kind: "ConfigMap"}, "read"); got != "" {
 		t.Errorf("FullText for a Secret without a place = %q", got)
+	}
+}
+
+// Long words are cut, not the reason: what the API server answered stays in the text.
+func TestLongWordsLeaveRoomForTheCause(t *testing.T) {
+	long := types.NamespacedName{Namespace: strings.Repeat("n", 253), Name: strings.Repeat("w", 253)}
+	var list []types.NamespacedName
+	for range 20 {
+		list = append(list, types.NamespacedName{Namespace: "ns", Name: strings.Repeat("x", 100)})
+	}
+	forbidden := apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "a", errors.New("no"))
+	args := []Arg{Of(list), Of(long), Of(long)}
+	for what, err := range map[string]error{
+		"Withf":          Withf(forbidden, "reading {} for {} and {}", args...),
+		"the sentinel's": New("the sentinel").Withf(forbidden, "reading {} for {} and {}", args...),
+		"two causes":     Withf(errors.Join(forbidden, errors.New("other")), "reading {} for {} and {}", args...),
+	} {
+		got := err.Error()
+		if len(got) > MaxLength || !strings.Contains(got, ": 403 Forbidden") {
+			t.Errorf("%s: %d bytes, the end is %q", what, len(got), got[max(0, len(got)-80):])
+		}
+	}
+	if got := Withf(forbidden, "reading {} for {} and {}", args...).Error(); !strings.HasSuffix(got, PublicText(forbidden, Object{}, "")) {
+		t.Errorf("a short cause is cut: %q", got[len(got)-80:])
+	}
+	// short words are never cut for a long cause
+	words := "reading the settings"
+	if got := With(New(fixed(strings.Repeat("y", MaxLength))), fixed(words)).Error(); len(got) != MaxLength || !strings.HasPrefix(got, words+": yyy") {
+		t.Errorf("a long cause: %d bytes, %q", len(got), got[:40])
 	}
 }
