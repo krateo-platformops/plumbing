@@ -19,15 +19,9 @@ const (
 	ReasonHooksUnproven Reason = "HooksUnproven"
 
 	// ReasonUninstallingUnproven: the release's latest revision is `uninstalling`. Neither
-	// recovering, upgrading, rolling back nor taking over a release whose uninstall is in flight was
+	// recovering, upgrading nor rolling back a release whose uninstall is in flight was
 	// exercised against Helm 4 (P0 did not test the `uninstalling` stuck state). No write was made.
 	ReasonUninstallingUnproven Reason = "UninstallingUnproven"
-
-	// ReasonThirdPartyHelmManager: a child carries managedFields entries of a field manager named
-	// `helm`, which is not ours (typically somebody's `helm` CLI). Helm 4's own CSA-to-SSA conversion
-	// does not touch that manager, and converting it was never decided (P0.5), so the takeover would
-	// leave mixed ownership silently. No write was made to any child.
-	ReasonThirdPartyHelmManager Reason = "ThirdPartyHelmFieldManager"
 
 	// ReasonChartAPIUnsupported: the chart is not a chart API v2 (apiVersion v1 or v2) chart of
 	// type application. Helm 4's loader also loads apiVersion v3 charts without a gate, and a library

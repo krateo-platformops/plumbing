@@ -43,7 +43,7 @@ derived from the actual package docs and code.
 | `kubeutil/plurals` | GVK → plural/singular resource-name resolution (`Get`, `ResolveAPINames`). |
 | `kubeutil/event` | `APIRecorder` + `Normal`/`Warning` event constructors for controller runtimes. |
 | `kubeutil/eventrecorder` | `record.EventRecorder` factories, including a state-aware throttled recorder. |
-| `kubeutil/errortext` | `PublicText` / `Wrap` / `PublicStatus` / `With` / `New`: a short, uniform text for an error, built from allowed parts only (step, object, HTTP code, reason, cause types and field paths), plus an `Error` type whose `Error()`, fmt, JSON and slog output are the public text. |
+| `kubeutil/errortext` | `PublicText` / `Wrap` / `PublicStatus` / `With` / `New` / `Withf` / `Newf`: a short, uniform text for an error, built from allowed parts only (step, object, HTTP code, reason, cause types and field paths), plus an `Error` type whose `Error()`, fmt, JSON and slog output are the public text. |
 | `kubeutil/discoveryevents` | Publishes API-discovery resource added/changed/removed events onto an `eventbus.Bus`. |
 | `labels` | THE shared composition label keys coupling core-provider and composition-dynamic-controller (compile-time cross-repo contract). |
 | `managementpolicy` | THE definition of `krateo.io/management-policy` and `krateo.io/deletion-policy` for both runtimes (unstructured-runtime#110): `Parse` (a verb set, the four presets as aliases, observe implied, invalid → observe-only with `Invalid`), `For(annotations, declared)` → `Decision.Why(verb)` (`NotDeclared` / `ByPolicy` / `ByDeletionPolicy`; orphan always wins), and the shared reason literals. Management verbs only; RBAC verbs are `compositionrbac`'s. |
