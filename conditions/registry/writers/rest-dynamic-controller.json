@@ -18,8 +18,10 @@
     "_nonReadyRows": "Every non-Ready row THIS repo constructs, with the same key shape and its real type. Readers ignore every _-prefixed key; if a later schema version admits non-Ready types this section moves into reasons. It holds no other writer's rows.",
     "writer": "Who defines the reason. Top level: the repo name of the constructing code whose file this is (rest-dynamic-controller); per row, rest-dynamic-controller. Every row in this file has that writer; rows another writer defines are named in _inheritedFrom.",
     "clearsBy": "Present if and only if status is not True, in both sections. Six values, anything else is rejected. controller: a later pass can clear it with nothing else changing (retries, backoff, convergence). spec: needs an edit to a Krateo object spec, this object or one it is defined by (a RestDefinition edit counts for a reason written on a generated CR); bumps metadata.generation. metadata: needs an edit to the object annotations or labels; does NOT bump metadata.generation. outside: needs a change outside Krateo objects (the remote API state, a credentials Secret content, network, DNS, cert, an external system permission). deliberate: the intended resting state, nothing should clear it. undetermined: the code that writes the reason does not settle it; every such row is named in _undetermined with its possible routes, in both directions.",
-    "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging) even though plumbing v1.128.0 terminal table still lists Unavailable as terminal until the switch ships.",
+    "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging). Unavailable was removed from plumbing's terminal table in v1.132.0 (plumbing#281); a plumbing older than that, such as v1.128.0, still lists it as terminal.",
     "clearsBy: DriftNotConverging": "spec. The constructor comment states the remedy is a declaration change (usually a responseTransform), and the controller stops issuing the update, so no later pass clears it.",
+    "clearsBy: PaginationNotWalkable": "spec. Written only for a pagination DECLARATION error -- NewPaginator refusing a block, a pageNumber block with no declared end signal, a response.body declaring neither total path: nothing but the declaration was read, so it refuses identically on every pass and only a RestDefinition edit clears it. NOT written for a header absent from one response or an exhausted maxPages, which a later pass may not repeat. NARROWED by issue 1266: the declared-total contradiction used to be here and is now PaginationTotalContradicted, because its evidence is a response.",
+    "clearsBy: PaginationTotalContradicted": "undetermined, routes controller/outside/spec. The declared total equalled the first page's item count and the next page came back non-empty. That is read off the RESPONSES, so a server clamping the page size produces it from a correct declaration and the next observe may clear it with nothing edited. Kept off plumbing's terminal table for that reason (issue 1266).",
     "clearsBy: CorrelationTokenMissing": "spec. Cleared only by someone setting the correlation spec field; the controller does not resolve it itself.",
     "clearsBy: UpdateBody*": "spec for the three non-True rows. The removed set empties only if the CR stops expressing those keys or the update schema gains them (a RestDefinition edit), and Inspected == 0 with the prune having run means a shape existed and the assembled body was empty, which is a spec state.",
     "clearsBy: reasons that appear on two types": "AuthorizationDenied is outside on both Ready and Synced; ReconcilePaused is Ready=True (no clearsBy) and Synced=False (deliberate), so they differ in status; CreateFailed and NoCreateVerbDeclared are undetermined on both types.",
@@ -27,7 +29,7 @@
     "clearsBy: metadata": "metadata is separate from spec on purpose, and must not be simplified into it: the distinction is operational. A spec edit bumps metadata.generation and an annotation or label edit does not, so a reader expecting a spec row to clear through a generation change would never see one for an annotation edit. Used by Synced/ManagementPolicyInvalid and Synced/DeletionPolicyInvalid.",
     "terminal": "Not a row key in v1 (rows have exactly reason, type, status, writer, plus clearsBy when status is not True). Its definition and values are in docs/ready-reasons.md.",
     "verdict": "Not a row key in v1: a verdict is a READER's classification (the composition rollup's), not the writer's fact. The Ready rows' verdicts are in docs/ready-reasons.md. The rows in _nonReadyRows are outside the v1 contract and still carry theirs (always unevaluated).",
-    "_inheritedFrom": "Rows another writer owns and this controller emits through unstructured-runtime, whose own released file at the named tag carries them. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads both lists. reasons: Ready reason names. nonReadyReasons: non-Ready rows as Type/Reason. The two sets are kept apart so the guard can tell a missing Ready row from a missing Synced row.",
+    "_inheritedFrom": "Rows another writer owns and this controller emits through unstructured-runtime, whose own released file at the named tag carries them. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads both lists. reasons: Ready reason names. nonReadyReasons: non-Ready rows as Type/Reason. The two sets are kept apart so the guard can tell a missing Ready row from a missing Synced row. A NAME HERE MAY STAND FOR MORE THAN ONE ROW: the identity of a row is the (type, status, reason) triple, and unstructured-runtime emits Ready/ReconcilePaused at both True (paused, nothing pending) and Unknown (paused with a spec change pending), which its own file carries as two rows. These lists stay keyed by name because they are parsed downstream; the triple set is asserted in the completeness test (statusSplitReasons), so the precision is kept without changing how a row is addressed here.",
     "_undetermined routes": "The values allowed in an _undetermined row's routes, sorted, at least two distinct. controller: a later pass clears it with nothing else changing. spec: an edit to the spec of this object or of one it is defined by (a RestDefinition edit counts for a reason written on a generated CR). metadata: an edit to this object's annotations or labels (does not bump metadata.generation). outside: a change outside Krateo objects (remote API state, a Secret's content, network, a provider upgrade). Unlike clearsBy there is no deliberate or undetermined route."
   },
   "_undetermined": {
@@ -109,6 +111,14 @@
         "spec"
       ],
       "why": "undetermined: the message offers two remedies, re-apply the RestDefinition so the CRD is regenerated or upgrade the provider that generated it; the first is not an edit to anything and the second is outside Krateo objects."
+    },
+    "Ready/PaginationTotalContradicted": {
+      "routes": [
+        "controller",
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the declared total equalled the first page's item count and the next page came back non-empty, which is read off the RESPONSES and not off the declaration. A server that clamps the page size below the requested one produces it with a correct RestDefinition, so the next observe can clear it with nothing edited (controller); a vendor that stops clamping clears it too (outside); and a genuinely misdeclared total needs the field changed (spec). The reason cannot tell the three apart, which is why it is kept off the terminal table -- see issue 1266."
     }
   },
   "_nonReadyRows": [
@@ -190,12 +200,27 @@
       "writer": "rest-dynamic-controller"
     },
     {
+      "reason": "AdoptedWithoutComparison",
+      "type": "ResolverDigestRecorded",
+      "status": "True",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller"
+    },
+    {
       "reason": "DigestFieldAbsent",
       "type": "ResolverDigestRecorded",
       "status": "False",
       "verdict": "unevaluated",
       "writer": "rest-dynamic-controller",
       "clearsBy": "undetermined"
+    },
+    {
+      "reason": "DigestKeyUnavailable",
+      "type": "ResolverDigestRecorded",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "outside"
     },
     {
       "reason": "NoCreateVerbDeclared",
@@ -216,7 +241,7 @@
   ],
   "_inheritedFrom": {
     "repo": "krateo-platformops/unstructured-runtime",
-    "tag": "v1.45.2",
+    "tag": "v1.51.3",
     "reasons": [
       "Unavailable",
       "Creating",
@@ -229,7 +254,9 @@
       "CreateOutcomeUnresolved",
       "DeletionWaitsOnCreateOutcome",
       "CreateNotDeclared",
-      "UpdateNotDeclared"
+      "UpdateNotDeclared",
+      "CreateWithheldByPolicy",
+      "NotObserved"
     ],
     "nonReadyReasons": [
       "Synced/ReconcileSuccess",
@@ -237,7 +264,8 @@
       "Synced/ReconcilePaused",
       "Synced/ReconcileDeferred",
       "Synced/ManagementPolicyInvalid",
-      "Synced/DeletionPolicyInvalid"
+      "Synced/DeletionPolicyInvalid",
+      "Synced/NotObserved"
     ]
   },
   "reasons": [
@@ -310,6 +338,20 @@
       "status": "False",
       "writer": "rest-dynamic-controller",
       "clearsBy": "outside"
+    },
+    {
+      "reason": "PaginationNotWalkable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
+      "reason": "PaginationTotalContradicted",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
     },
     {
       "reason": "NoIdentifierRecorded",
