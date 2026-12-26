@@ -1,7 +1,6 @@
 package helm
 
 import (
-	"encoding/json"
 	"strings"
 	"sync"
 
@@ -9,6 +8,7 @@ import (
 	"helm.sh/helm/v3/pkg/kube"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/cli-runtime/pkg/resource"
 	"k8s.io/client-go/openapi"
 	"k8s.io/client-go/openapi/cached"
@@ -72,7 +72,7 @@ type fieldSupportSchema struct {
 }
 
 func (s *fieldSupportSchema) ValidateBytes(data []byte) error {
-	var obj metav1.TypeMeta
+	var obj metav1.TypeMeta // read with regard to case, as Helm does: `apiversion` is not set
 	if err := json.Unmarshal(data, &obj); err != nil || obj.APIVersion == "" || obj.Kind == "" {
 		return s.Schema.ValidateBytes(data)
 	}

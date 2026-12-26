@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"helm.sh/helm/v3/pkg/kube"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/cli-runtime/pkg/resource"
 	"k8s.io/client-go/dynamic"
@@ -82,6 +83,33 @@ func TestFieldSupportForgetsAKindThatIsGone(t *testing.T) {
 		fresh := reconcileTargetBuild(t, newOpenAPITestClient(t, f, true), cacheManifest)
 		if known == nil || fresh == nil || known.Error() != fresh.Error() {
 			t.Errorf("a client that knew the kind: %v\na new one:                    %v", known, fresh)
+		}
+	})
+}
+
+// What isn't written as Helm reads it gets Helm's own error, also when the kind is known.
+func TestFieldSupportKeepsHelmsErrors(t *testing.T) {
+	eachConstruction(t, func(t *testing.T, f *fakeOpenAPIServer, c *client) {
+		if err := reconcileTargetBuild(t, c, cacheManifest); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []string{
+			"apiversion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n",
+			"apiVersion: v1\nKind: ConfigMap\nmetadata:\n  name: cm\n",
+			"apiVersion: 1\nkind: ConfigMap\nmetadata:\n  name: cm\n",
+			"kind: ConfigMap\nmetadata:\n  name: cm\n",
+		} {
+			ac, err := c.newActionConfig(t.Context(), "default", c.restConfig, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kc := ac.KubeClient.(*kube.Client)
+			_, got := buildTargetResources(kc, m)
+			kc.Factory = kc.Factory.(*fieldSupportFactory).Factory
+			_, want := buildTargetResources(kc, m)
+			if got == nil || want == nil || got.Error() != want.Error() {
+				t.Errorf("%q:\n got %v\nwant %v", m, got, want)
+			}
 		}
 	})
 }
