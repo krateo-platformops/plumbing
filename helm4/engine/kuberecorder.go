@@ -274,6 +274,6 @@ func (o *writeObserver) result(rel *helmconfig.Release, contentKeys content.Keys
 		Objects:             objs,
 		ObjectsComplete:     complete && !o.unobserved && !o.unresolved,
 		ObjectsNotAttempted: notAttempted,
-		HooksExcluded:       hookWrites(writes),
+		Hooks:               hookVerdicts(writes),
 	}
 }

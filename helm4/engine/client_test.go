@@ -43,7 +43,7 @@ var (
 	namespace   string
 )
 
-const duplicateResourcesChartDir = "../../helm/v3/testdata/charts/duplicate-resources"
+const duplicateResourcesChartDir = "testdata/charts/duplicate-resources"
 
 func TestMain(m *testing.M) {
 	// First, before any cluster exists: kind must never touch the developer's
@@ -153,7 +153,7 @@ func cleanDuplicateResourcesChartURL(t *testing.T) string {
 	t.Helper()
 
 	cleanChartDir := cloneChartFixture(t, duplicateResourcesChartDir, func(relPath string, data []byte) []byte {
-		if relPath == filepath.Join("templates", "deployment-2.yaml") {
+		if relPath == filepath.Join("templates", "configmap-2.yaml") {
 			return []byte(strings.ReplaceAll(string(data), "{{ .Chart.Name }}", "{{ .Chart.Name }}-2"))
 		}
 		return data
@@ -175,14 +175,7 @@ func TestDuplicateResourcesInstallAndUpgrade(t *testing.T) {
 			require.NoError(t, err)
 			defer cli.Close()
 
-			values := map[string]interface{}{
-				"replicaCount": 1,
-				"image": map[string]interface{}{
-					"repository": "nginx",
-					"pullPolicy": "IfNotPresent",
-					"tag":        "1.14.2",
-				},
-			}
+			values := map[string]interface{}{}
 
 			duplicateChartURL := duplicateResourcesChartURL(t)
 			seedChartURL := cleanDuplicateResourcesChartURL(t)

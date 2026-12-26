@@ -22,7 +22,7 @@ func TestFoldOperation(t *testing.T) {
 		Objects:             []helmconfig.ObjectVerdict{v("b", helmconfig.ChangeSpec), v("a", helmconfig.ChangeSpec)},
 		ObjectsComplete:     false,
 		ObjectsNotAttempted: 2,
-		HooksExcluded:       3,
+		Hooks:               []helmconfig.ObjectVerdict{{Name: "h1"}, {Name: "h2"}, {Name: "h1"}},
 	})
 	var got []string
 	for _, o := range r.Objects {
@@ -34,14 +34,14 @@ func TestFoldOperation(t *testing.T) {
 	if r.ObjectsComplete {
 		t.Error("an incomplete upgrade makes the reconcile's verdicts incomplete")
 	}
-	if r.ObjectsNotAttempted != 3 || r.HooksExcluded != 3 {
-		t.Errorf("notAttempted=%d hooks=%d, want 3 and 3", r.ObjectsNotAttempted, r.HooksExcluded)
+	if r.ObjectsNotAttempted != 3 || len(r.Hooks) != 3 {
+		t.Errorf("notAttempted=%d hooks=%d, want 3 and 3", r.ObjectsNotAttempted, len(r.Hooks))
 	}
 
 	// A nil operation wrote nothing and changes nothing.
 	before := len(r.Objects)
 	foldOperation(r, nil)
-	if len(r.Objects) != before || r.HooksExcluded != 3 {
+	if len(r.Objects) != before || len(r.Hooks) != 3 {
 		t.Error("a nil operation must leave the result unchanged")
 	}
 }

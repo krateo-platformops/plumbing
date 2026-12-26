@@ -22,7 +22,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/features"
 )
 
-const partialApplyChartDir = "../../helm/v3/testdata/charts/partial-apply"
+const partialApplyChartDir = "testdata/charts/partial-apply"
 
 func TestReconcilePartialApplyVerdicts(t *testing.T) {
 	f := features.New("plumbing#106 partial apply").

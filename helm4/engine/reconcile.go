@@ -978,5 +978,5 @@ func foldOperation(r *helmconfig.ReconcileResult, op *helmconfig.OperationResult
 	sort.SliceStable(r.Objects, func(i, j int) bool { return verdictKey(r.Objects[i]) < verdictKey(r.Objects[j]) })
 	r.ObjectsComplete = r.ObjectsComplete && op.ObjectsComplete
 	r.ObjectsNotAttempted += op.ObjectsNotAttempted
-	r.HooksExcluded += op.HooksExcluded
+	r.Hooks = append(r.Hooks, op.Hooks...)
 }

@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/features"
 )
 
-const driftHooksChartDir = "../../helm/v3/testdata/charts/drift-hooks"
+const driftHooksChartDir = "testdata/charts/drift-hooks"
 
 // helmRevisionCount returns the number of stored helm release revisions
 // (secret-backed) for releaseName. A no-op reconcile must NOT increase it.
