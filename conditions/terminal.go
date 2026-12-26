@@ -50,8 +50,8 @@ var terminalReadyReasons = []TerminalReason{
 	{"NoIdentifierRecorded", false},
 	// PaginationNotWalkable (oasgen-provider 1.24.0): a findby whose pagination block cannot be used, so
 	// the search is refused rather than guessed. NeedsFalse is true because the writer emits it ONLY as
-	// Ready=False -- its row in the refreshed copy carries "status": "False" -- unlike the four rows
-	// above it. Its sibling PaginationIncompleteAtMaxPages is deliberately NOT here: a vendor serving
+	// Ready=False -- its row in the refreshed copy carries "status": "False".
+	// Its sibling PaginationIncompleteAtMaxPages is deliberately NOT here: a vendor serving
 	// fewer items per page produces that one from a declaration that is correct, so it is converging.
 	{"PaginationNotWalkable", true},
 	// CreateOutcomeUnknown is not here: unstructured-runtime v1.37.0 bounds it (after CreateOutcomeUnresolvedAfter,

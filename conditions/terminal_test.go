@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe37InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe38InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe37InTheTable(t *testing.T) {
+func TestTerminalReadyReasonsAreThe38InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 37 {
-		t.Fatalf("%d terminal reasons, want 37: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus DispatchedButNotObserved (converging, a later observe clears it, plumbing#287), minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851), plus ChartDigestNotEnforceable (core-provider#846), plus CompositionCRDTooLarge (core-provider#880)", len(all))
+	if len(all) != 38 {
+		t.Fatalf("%d terminal reasons, want 38: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus DispatchedButNotObserved (converging, a later observe clears it, plumbing#287), minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851), plus ChartDigestNotEnforceable (core-provider#846), plus CompositionCRDTooLarge (core-provider#880), plus PaginationNotWalkable (oasgen-provider 1.24.0)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -20,8 +20,8 @@ func TestTerminalReadyReasonsAreThe37InTheTable(t *testing.T) {
 			needsFalse++
 		}
 	}
-	if needsFalse != 26 {
-		t.Errorf("%d reasons need Status=False, want 26 (11 hold under any non-True status)", needsFalse)
+	if needsFalse != 27 {
+		t.Errorf("%d reasons need Status=False, want 27 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
