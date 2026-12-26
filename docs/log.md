@@ -9,6 +9,8 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-26 — helm4/engine: a refused chart schema names its fields, as in helm/v3 (additive)**:
+  `*helm.ValuesSchemaError` with the same fields and the same text. In both, a `global` that is refused by `propertyNames` counts as `GlobalNotAllowed` too.
 - **2026-12-26 — helm/v3: a refused chart schema names its fields (additive)**:
   A failure of `values.schema.json` is now a `*helm.ValuesSchemaError`: `Fields` has a JSON pointer and a kind of fault (`wrongType`, `missing`, `notAllowed`, …) for each, `Total` how many there are (core-provider#1085). `errors.Is(err, ErrValuesSchema)` and the text are unchanged. Helm's check still decides; after a refusal the new package `valuesschema/refused` evaluates the same schema once more to learn where, and opens no address for it. A path holds only names that the schema declares and ends at the parent of a key that somebody chose. When the schema can't be evaluated, the list is empty. `GlobalNotAllowed` says apart that the chart refuses the key `global`, which Helm adds itself for a subchart. The check stops at the first chart that refuses, so the list is about that chart. `helm4/engine` follows once its `go.mod` can require this version.
 
