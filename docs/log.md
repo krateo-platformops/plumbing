@@ -12,6 +12,12 @@ timestamp: 2026-08-07T00:00:00Z
 - **2026-12-26 — kubeutil/errortext: fixed words that name objects (additive)**:
   `Newf` and `Withf` are `New` and `With` with a place, `{}`, for each argument: `Withf(err, "reading {} on the target", Of(obj))`. `Of` accepts a closed set of types: `Object`, `NamespacedName` or a list of them (at most ten, then "and N more"), `GroupKind`, `GroupVersionKind`, `GroupResource`, `GroupVersionResource`, a chart `File`, an integer, a duration. A string does not build. A sentinel made with `New` has a `Withf` method: `errors.Is` finds the sentinel and the cause. A place without an argument is shown as "?".
 
+- **2026-12-26 — helm/v3: a release forgets an object that is gone and no longer rendered (additive)**:
+  `Reconcile` counted what it deletes and what stays because of `helm.sh/resource-policy: keep` as a change, but not an object that something else had already deleted. No revision was written, and the stored manifest listed the object until the next change (core-provider#1083). It counts now, and `ReconcileResult.GoneDeletions` names it. A 404 for a path that nobody serves doesn't count, and an object that can't be read stays in the release.
+
+- **2026-12-25 — helm/v3: objects that another release owns are named (additive)**:
+  With `TakeOwnership`, Helm takes over an object that carries another release's ownership marks and says nothing (core-provider#1075). `OperationResult.Foreign` (install, upgrade, rollback) and `ReconcileResult.Foreign` now list such objects with the release the marks named before the write. Two releases that render the same object are both told: the one that takes it by its operation, the one that lost it by its next `Reconcile`. No extra request, and nothing is refused. The marks do not say whether the other release still exists; the caller asks. An object without both marks is nobody's and is not listed. `ReconcileResult.ForeignUnread` counts the objects whose owner the pass could not read, so an empty list is not taken for "nothing shared".
+
 - **2026-12-25 — kubeutil/dynamicwatch: a watch can be ended (additive)**:
   `Registry.Unwatch(ctx, gvk)`. A watch on a Kind whose CRD was deleted retried for the life of the process and logged an error each time (plumbing#240). `Unwatch` removes the informer from the cache; `EnsureWatch` registers the Kind anew when it comes back. The cache is shared: call it only when the Kind is gone or nobody else watches it. Nothing changes for a caller that doesn't use it.
 

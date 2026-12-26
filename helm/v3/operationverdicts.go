@@ -42,7 +42,7 @@ func operationVerdicts(writes []kubeWrite, contentKeys content.Keys, get func(*r
 			v, _, _ := objectVerdicts(verdictInputs{created: w.resources})
 			out = append(out, v...)
 		case opUpdate:
-			kept, notDone, unknown := pendingDeletions(w.original, w.target, res.Deleted, get)
+			kept, _, notDone, unknown := pendingDeletions(w.original, w.target, res.Deleted, get)
 			v, c, na := objectVerdicts(verdictInputs{
 				target: w.target, created: res.Created, updated: res.Updated, deleted: res.Deleted,
 				current: w.original, live: w.live, absent: w.absent, owned: w.owned,
