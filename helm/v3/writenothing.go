@@ -207,7 +207,7 @@ func dryRunCreateConfirmed(info *resource.Info) bool {
 // writeNothingResult is step 6 for UpgradeConfig.WriteNothing: the same before/after comparison as a
 // real merge, over the apiserver's dry-run answers, reported in the Would* fields only. Nothing that
 // a caller records as a write (Changed, Created, Deleted, PatchedUpdated, ChangedObjects, Objects,
-// IntendedDeletions, KeptDeletions) is set.
+// IntendedDeletions, KeptDeletions, GoneDeletions) is set.
 func (c *client) writeNothingResult(stored *helmconfig.Release, res *kube.Result, current, target kube.ResourceList,
 	liveObj map[string]runtime.Object, absent map[string]bool, owned map[string]fieldMask, stale *changedObjectSet,
 	jobs storedJobs, applyErr error) (*helmconfig.ReconcileResult, error) {

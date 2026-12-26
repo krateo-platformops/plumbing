@@ -175,6 +175,8 @@ func readLiveReporting(target kube.ResourceList, logf action.DebugLog, report bo
 // operation's OperationResult.
 type writeObserver struct {
 	recs []*kubeRecorder
+	// release and namespace are the release the operation is about.
+	release, namespace string
 	// unobserved: an attempt's KubeClient could not be wrapped, so its writes are unknown.
 	unobserved bool
 	// unresolved: an uninstalled release's manifest could not be built, so its kept children
@@ -206,7 +208,14 @@ func (o *writeObserver) result(rel *helmconfig.Release, contentKeys content.Keys
 		objs = append(objs, keptByUninstall(manifest, writes)...)
 		sort.SliceStable(objs, func(i, j int) bool { return verdictKey(objs[i]) < verdictKey(objs[j]) })
 	}
+	var foreign []helmconfig.ForeignObject
+	for _, w := range writes {
+		if w.op == opUpdate && !w.hook {
+			foreign = helmconfig.MergeForeign(foreign, foreignObjects(w.target, w.live, o.release, o.namespace)...)
+		}
+	}
 	return &helmconfig.OperationResult{
+		Foreign:             foreign,
 		Release:             rel,
 		Objects:             objs,
 		ObjectsComplete:     complete && !o.unobserved && !o.unresolved,
