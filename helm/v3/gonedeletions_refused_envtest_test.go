@@ -94,13 +94,15 @@ func TestEnvtest_ReconcileKeepsAnObjectItMayNotRead(t *testing.T) {
 			}
 			for pass := 1; pass <= 2; pass++ {
 				res, err := refusing.Reconcile(ctx, rel, url, &helmconfig.UpgradeConfig{ActionConfig: cfg()})
-				if err == nil && len(res.GoneDeletions) != 0 {
+				if err != nil {
+					t.Fatalf("pass %d: %v", pass, err)
+				}
+				if len(res.GoneDeletions) != 0 {
 					t.Errorf("pass %d reports as gone what it could not read: %v", pass, res.GoneDeletions)
 				}
-				if is, rev := listed(); err == nil && !is {
+				if is, rev := listed(); !is {
 					t.Errorf("pass %d: revision %d no longer lists the object, without an answer about it", pass, rev)
 				}
-				t.Logf("pass %d: error %v", pass, err)
 			}
 			if refused == 0 {
 				t.Fatal("control: nothing was refused")
