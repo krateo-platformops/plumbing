@@ -11,6 +11,7 @@ timestamp: 2026-08-07T00:00:00Z
 
 - **2026-12-26 — helm4/engine: objects of another release are named, and a release forgets an object that is gone (additive)**:
   The engine now does what `helm/v3` does since v1.152.0: `Foreign` and `ForeignUnread` (core-provider#1075), `GoneDeletions` (core-provider#1083). One difference: the engine doesn't write over an object that it couldn't read, so such a pass fails, and its result counts the object.
+
 - **2026-12-26 — helm4: `Client.Takeover` is gone (breaking, nobody calls it)**:
   `Takeover`, `TakeoverConfig`, `ConvertManagedFields`, `ErrSourceManagersRequired`, `ErrTargetManagerRequired` and `ReasonThirdPartyHelmManager` are
   removed. They moved every field of an old manager's entry, also what another program wrote under the same name. `helm4/engine` does the takeover as
