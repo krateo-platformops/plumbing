@@ -135,6 +135,11 @@ func TestRun_NullTopLevelAnnotationsOtherLayouts(t *testing.T) {
 		{"flow metadata", "apiVersion: v1\nkind: Service\nmetadata: {name: a, annotations: null}\n"},
 		{"flow document", "{apiVersion: v1, kind: Service, metadata: {name: a, annotations: }}\n"},
 		{"flow annotations map", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations: {}\nspec: {}\n"},
+		{"blank line, then a key", "apiVersion: v1\nkind: Service\nmetadata:\n  annotations:\n\n  name: a\nspec: {}\n"},
+		{"several blank lines", "apiVersion: v1\nkind: Service\nmetadata:\n  annotations:\n\n  \n\n  name: a\nspec: {}\n"},
+		{"blank line, then a shallower key", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations:\n\nspec: {}\n"},
+		{"comment line, then a key", "apiVersion: v1\nkind: Service\nmetadata:\n  annotations:\n    # none\n  name: a\nspec: {}\n"},
+		{"blank line at the end of the document", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations:\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := runPostRender(t, bytesTestPostRender(), tc.in)
@@ -216,19 +221,91 @@ func TestRun_NullTopLevelLabelsIsFilled(t *testing.T) {
 	}
 }
 
-// A value that spans more lines than the key's own cannot be removed exactly, so it is refused
-// (the parser accepts all of these as a null or an empty map).
-func TestRun_NullTopLevelAnnotationsOnSeveralLinesIsRefused(t *testing.T) {
-	for _, tc := range []struct{ name, annotations string }{
-		{"value on the next line", "  annotations:\n    null\n"},
-		{"tilde on the next line", "  annotations:\n    ~\n"},
-		{"flow map split over lines", "  annotations: {\n  }\n"},
-		{"flow map split after a tag", "  annotations: !!map {\n  }\n"},
-	} {
+// #373: an empty value that is written behind its key's line. `{}` on the next line is what a template that
+// indents an empty map renders; the published kyverno chart 3.9.2 does. The result is, byte for byte, that of
+// the same document without the entry, so nothing before or after it is touched.
+var emptyAnnotationsOnSeveralLines = []struct{ name, annotations string }{
+	{"empty map on the next line", "  annotations:\n    {}\n"},
+	{"empty map at the key's indent plus one", "  annotations:\n   {}\n"},
+	{"empty map with a comment", "  annotations:\n    {} # none\n"},
+	{"null on the next line", "  annotations:\n    null\n"},
+	{"tilde on the next line", "  annotations:\n    ~\n"},
+	{"tag on the next line", "  annotations:\n    !!null\n"},
+	{"after a blank line", "  annotations:\n\n    {}\n"},
+	{"after a comment", "  annotations:\n    # none\n    {}\n"},
+	{"split over lines", "  annotations: {\n  }\n"},
+	{"split after a tag", "  annotations: !!map {\n\n  }\n"},
+}
+
+func TestRun_EmptyTopLevelAnnotationsOnSeveralLinesAreDropped(t *testing.T) {
+	for _, tc := range emptyAnnotationsOnSeveralLines {
+		for _, around := range []struct{ name, before, after string }{
+			{"last key", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n", "spec:\n  annotations:\n    {}\n"},
+			{"first key", "apiVersion: v1\nkind: Service\nmetadata:\n", "  # stays\n  name: a\nspec: {}\n"},
+			{"end of the document", "apiVersion: v1\nkind: Service\nspec: {}\nmetadata:\n  name: a\n", ""},
+		} {
+			t.Run(tc.name+", "+around.name, func(t *testing.T) {
+				want := runPostRender(t, bytesTestPostRender(), around.before+around.after)
+				if got := runPostRender(t, bytesTestPostRender(), around.before+tc.annotations+around.after); got != want {
+					t.Fatalf("got\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
+// The entry is all there is in metadata: its lines go exactly where the labels are written.
+func TestRun_EmptyTopLevelAnnotationsAloneInMetadata(t *testing.T) {
+	for _, tc := range emptyAnnotationsOnSeveralLines {
 		t.Run(tc.name, func(t *testing.T) {
-			in := "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n" + tc.annotations + "spec: {}\n"
-			if out, err := bytesTestPostRender().Run(bytes.NewBufferString(in)); err == nil {
-				t.Fatalf("expected an error, got\n%s", out.String())
+			out := runPostRender(t, bytesTestPostRender(), "apiVersion: v1\nkind: Service\nmetadata:\n"+tc.annotations+"spec:\n  type: ClusterIP\n")
+			got := decodeAsKubernetes(t, out)
+			md := got["metadata"].(map[string]any)
+			if labels, _ := md["labels"].(map[string]any); len(md) != 1 || len(labels) != 8 {
+				t.Fatalf("metadata = %#v, want the 8 labels alone\n%s", md, out)
+			}
+			if !reflect.DeepEqual(got["spec"], map[string]any{"type": "ClusterIP"}) {
+				t.Fatalf("spec = %#v\n%s", got["spec"], out)
+			}
+			if twice := runPostRender(t, bytesTestPostRender(), out); twice != out {
+				t.Fatalf("not idempotent\nonce:\n%s\ntwice:\n%s", out, twice)
+			}
+		})
+	}
+}
+
+// A brace in a comment is not the value's. Where the lines of the value cannot be told, the chart is refused:
+// lines of another key are never removed.
+func TestRun_BraceInACommentBeforeTheEmptyValueIsRefused(t *testing.T) {
+	const in = "apiVersion: v1\nkind: Service\nmetadata:\n  annotations: !!map # {\n    {}\n  name: a}b\nspec: {}\n"
+	out, err := bytesTestPostRender().Run(bytes.NewBufferString(in))
+	if err == nil {
+		t.Fatalf("expected an error, got\n%s", out.String())
+	}
+	if !strings.Contains(err.Error(), "cannot be located") {
+		t.Fatalf("err = %v, want the refusal of the value's lines, not a later check", err)
+	}
+}
+
+// The same entries where Run has something to write: the labels always, the annotations with a traceparent.
+func TestRun_EmptyMetadataMapsOnSeveralLinesAreFilled(t *testing.T) {
+	pr := bytesTestPostRender().WithTraceparent(testTraceparent, "")
+	for _, tc := range emptyAnnotationsOnSeveralLines {
+		if tc.name == "split after a tag" {
+			continue // a map with an explicit tag is refused where Run writes into it, on one line too
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			in := "apiVersion: composition.krateo.io/v1\nkind: Thing\nmetadata:\n" + tc.annotations +
+				strings.Replace(tc.annotations, "annotations", "labels", 1) + "  name: a\nspec: {}\n"
+			out := runPostRender(t, pr, in)
+			md := decodeAsKubernetes(t, out)["metadata"].(map[string]any)
+			labels, _ := md["labels"].(map[string]any)
+			annotations, _ := md["annotations"].(map[string]any)
+			if labels["krateo.io/composition-id"] != "uid-1" || annotations["krateo.io/traceparent"] != testTraceparent || md["name"] != "a" {
+				t.Fatalf("metadata = %#v\n%s", md, out)
+			}
+			if twice := runPostRender(t, pr, out); twice != out {
+				t.Fatalf("not idempotent\nonce:\n%s\ntwice:\n%s", out, twice)
 			}
 		})
 	}

@@ -536,7 +536,7 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 		if len(annotations) > 0 {
 			b.WriteString(mappingBlock(indent+2, "annotations", annotations))
 		}
-		return c.replaceNullEntry(key, "metadata", b.String())
+		return c.replaceNullEntry(key, "metadata", md, b.String())
 	case md.Kind != yaml.MappingNode:
 		return fmt.Errorf("metadata is %s, not a mapping", kindName(md))
 	case isFlow(md):
@@ -567,7 +567,7 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 			if t.key == "annotations" {
 				if i := mapIndex(md, t.key); i >= 0 {
 					if v := md.Content[i+1]; isNull(v) || (v.Kind == yaml.MappingNode && len(v.Content) == 0) {
-						if err := c.dropEmptyLine(md.Content[i], t.key, v); err != nil {
+						if err := c.dropEmptyEntryLines(md.Content[i], t.key, v); err != nil {
 							return err
 						}
 					}
@@ -583,7 +583,7 @@ func (c *spliceDoc) edit(root *yaml.Node, labels, annotations []keyValue) error 
 		k, v := md.Content[i], md.Content[i+1]
 		switch {
 		case isNull(v):
-			if err := c.replaceNullEntry(k, t.key, mappingBlock(mdIndent, t.key, t.pairs)); err != nil {
+			if err := c.replaceNullEntry(k, t.key, v, mappingBlock(mdIndent, t.key, t.pairs)); err != nil {
 				return err
 			}
 		case v.Kind != yaml.MappingNode:
@@ -660,8 +660,42 @@ func (c *spliceDoc) editBlockMapping(m *yaml.Node, pairs []keyValue) error {
 	return nil
 }
 
-// replaceNullEntry replaces the line `key:` (or `key: null`, `key: ~`) with text.
-func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name, text string) error {
+// emptyValueEnd returns the last line of the entry `key: value` whose value v is a null scalar or an empty
+// flow mapping. That is the key's own line, unless the value is written behind it: a template that indents an
+// empty map writes `key:` and `{}` on the next line (#373), and a flow mapping can be split over lines.
+func (c *spliceDoc) emptyValueEnd(k *yaml.Node, name string, v *yaml.Node) (int, error) {
+	last := v.Line
+	if v.Kind == yaml.MappingNode {
+		start := c.position(v)
+		limit := c.offset(c.bound[v])
+		br := -1
+		if start < limit {
+			br = bytes.IndexByte(c.text[start:limit], '{') // behind a tag or an anchor, if there is one
+		}
+		if br < 0 {
+			return 0, fmt.Errorf("line %d: the empty value of %q cannot be located", k.Line, name)
+		}
+		end, err := scanFlow(c.text, start+br)
+		if err != nil {
+			return 0, fmt.Errorf("line %d: the empty value of %q: %w", k.Line, name, err)
+		}
+		if end > limit { // the brace found was not the value's, such as one in a comment
+			return 0, fmt.Errorf("line %d: the empty value of %q cannot be located", k.Line, name)
+		}
+		last += bytes.Count(c.text[start:end], []byte("\n"))
+	}
+	for l := last + 1; l < c.bound[v]; l++ {
+		t := c.lineText(l)
+		if !blank(t) && !commentOnly(t) && indentOf(t) > k.Column-1 {
+			return 0, fmt.Errorf("line %d: the empty value of %q is continued on line %d", k.Line, name, l)
+		}
+	}
+	return last, nil
+}
+
+// replaceNullEntry replaces the entry `key:` (or `key: null`, `key: ~`, also with the null on a following
+// line) with text.
+func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name string, v *yaml.Node, text string) error {
 	line := c.lineText(k.Line)
 	rest, ok := strings.CutPrefix(strings.TrimLeft(line, " "), name+":")
 	if !ok {
@@ -675,47 +709,27 @@ func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name, text string) error {
 	default:
 		return fmt.Errorf("line %d: the empty value of %q is not on its own line", k.Line, name)
 	}
-	c.add(c.offset(k.Line), c.offset(k.Line+1), text)
+	last, err := c.emptyValueEnd(k, name, v)
+	if err != nil {
+		return err
+	}
+	c.add(c.offset(k.Line), c.offset(last+1), text)
 	return nil
 }
 
-// dropEmptyLine removes the line of the entry `key: value` whose value v is a null scalar or
-// an empty flow mapping, however it is spelled (`key:`, `null`, `~`, `!!null`, `{}`,
-// `!!map {}`, with or without a trailing comment): the parser has already resolved the value,
-// so the decision is structural. It removes the line when the key begins its line, the value
-// is on that same line (or is the implicit empty value), and no following line is indented
-// deeper than the key before the next sibling. A comment line that follows is not part of
-// the entry and stays. It refuses only a value that spans more lines (`key:` with the value on
-// the next line, a flow mapping split over lines), which it cannot remove exactly.
-func (c *spliceDoc) dropEmptyLine(k *yaml.Node, name string, v *yaml.Node) error {
-	refuse := func(why string) error {
-		return fmt.Errorf("line %d: the empty value of %q %s", k.Line, name, why)
-	}
+// dropEmptyEntryLines removes the entry `key: value` whose value v is a null scalar or an empty flow mapping,
+// however it is spelled (`key:`, `null`, `~`, `!!null`, `{}`, `!!map {}`) and whether it stands on the key's
+// line or behind it: the parser has already resolved the value, so the decision is structural. The key must
+// begin its line. A comment between the key and its value goes with them, one that follows the value stays.
+func (c *spliceDoc) dropEmptyEntryLines(k *yaml.Node, name string, v *yaml.Node) error {
 	if indentOf(c.lineText(k.Line)) != k.Column-1 {
-		return refuse("is not on a line the key begins")
+		return fmt.Errorf("line %d: the empty value of %q is not on a line the key begins", k.Line, name)
 	}
-	if v.Line != k.Line {
-		return refuse("is not on the key's line")
+	last, err := c.emptyValueEnd(k, name, v)
+	if err != nil {
+		return err
 	}
-	if v.Kind == yaml.MappingNode {
-		lineEnd := c.offset(k.Line + 1)
-		start := c.position(v)
-		br := bytes.IndexByte(c.text[start:lineEnd], '{')
-		if br < 0 {
-			return refuse("is not a flow mapping on the key's line")
-		}
-		end, err := scanFlow(c.text, start+br)
-		if err != nil || end > lineEnd {
-			return refuse("is a flow mapping that spans several lines")
-		}
-	}
-	for l := k.Line + 1; l < c.bound[v]; l++ {
-		t := c.lineText(l)
-		if !blank(t) && !commentOnly(t) && indentOf(t) > k.Column-1 {
-			return refuse("is continued on the following lines")
-		}
-	}
-	c.add(c.offset(k.Line), c.offset(k.Line+1), "")
+	c.add(c.offset(k.Line), c.offset(last+1), "")
 	return nil
 }
 
