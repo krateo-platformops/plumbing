@@ -135,6 +135,12 @@ func TestRun_NullTopLevelAnnotationsOtherLayouts(t *testing.T) {
 		{"flow metadata", "apiVersion: v1\nkind: Service\nmetadata: {name: a, annotations: null}\n"},
 		{"flow document", "{apiVersion: v1, kind: Service, metadata: {name: a, annotations: }}\n"},
 		{"flow annotations map", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations: {}\nspec: {}\n"},
+		// #373: the parser gives the null that nobody wrote the line of the next token.
+		{"blank line, then a key", "apiVersion: v1\nkind: Service\nmetadata:\n  annotations:\n\n  name: a\nspec: {}\n"},
+		{"several blank lines", "apiVersion: v1\nkind: Service\nmetadata:\n  annotations:\n\n  \n\n  name: a\nspec: {}\n"},
+		{"blank line, then a shallower key", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations:\n\nspec: {}\n"},
+		{"comment line, then a key", "apiVersion: v1\nkind: Service\nmetadata:\n  annotations:\n    # none\n  name: a\nspec: {}\n"},
+		{"blank line at the end of the document", "apiVersion: v1\nkind: Service\nmetadata:\n  name: a\n  annotations:\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := runPostRender(t, bytesTestPostRender(), tc.in)
@@ -222,6 +228,9 @@ func TestRun_NullTopLevelAnnotationsOnSeveralLinesIsRefused(t *testing.T) {
 	for _, tc := range []struct{ name, annotations string }{
 		{"value on the next line", "  annotations:\n    null\n"},
 		{"tilde on the next line", "  annotations:\n    ~\n"},
+		{"value after a blank line", "  annotations:\n\n    null\n"},
+		{"tag on the next line", "  annotations:\n    !!null\n"},
+		{"empty flow map on the next line", "  annotations:\n    {}\n"},
 		{"flow map split over lines", "  annotations: {\n  }\n"},
 		{"flow map split after a tag", "  annotations: !!map {\n  }\n"},
 	} {
