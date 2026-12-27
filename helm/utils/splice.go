@@ -679,6 +679,9 @@ func (c *spliceDoc) emptyValueEnd(k *yaml.Node, name string, v *yaml.Node) (int,
 		if err != nil {
 			return 0, fmt.Errorf("line %d: the empty value of %q: %w", k.Line, name, err)
 		}
+		if end > limit { // the brace found was not the value's, such as one in a comment
+			return 0, fmt.Errorf("line %d: the empty value of %q cannot be located", k.Line, name)
+		}
 		last += bytes.Count(c.text[start:end], []byte("\n"))
 	}
 	for l := last + 1; l < c.bound[v]; l++ {

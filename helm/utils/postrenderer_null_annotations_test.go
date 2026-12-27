@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
@@ -250,6 +251,39 @@ func TestRun_EmptyTopLevelAnnotationsOnSeveralLinesAreDropped(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The entry is all there is in metadata: its lines go exactly where the labels are written.
+func TestRun_EmptyTopLevelAnnotationsAloneInMetadata(t *testing.T) {
+	for _, tc := range emptyAnnotationsOnSeveralLines {
+		t.Run(tc.name, func(t *testing.T) {
+			out := runPostRender(t, bytesTestPostRender(), "apiVersion: v1\nkind: Service\nmetadata:\n"+tc.annotations+"spec:\n  type: ClusterIP\n")
+			got := decodeAsKubernetes(t, out)
+			md := got["metadata"].(map[string]any)
+			if labels, _ := md["labels"].(map[string]any); len(md) != 1 || len(labels) != 8 {
+				t.Fatalf("metadata = %#v, want the 8 labels alone\n%s", md, out)
+			}
+			if !reflect.DeepEqual(got["spec"], map[string]any{"type": "ClusterIP"}) {
+				t.Fatalf("spec = %#v\n%s", got["spec"], out)
+			}
+			if twice := runPostRender(t, bytesTestPostRender(), out); twice != out {
+				t.Fatalf("not idempotent\nonce:\n%s\ntwice:\n%s", out, twice)
+			}
+		})
+	}
+}
+
+// A brace in a comment is not the value's. Where the lines of the value cannot be told, the chart is refused:
+// lines of another key are never removed.
+func TestRun_BraceInACommentBeforeTheEmptyValueIsRefused(t *testing.T) {
+	const in = "apiVersion: v1\nkind: Service\nmetadata:\n  annotations: !!map # {\n    {}\n  name: a}b\nspec: {}\n"
+	out, err := bytesTestPostRender().Run(bytes.NewBufferString(in))
+	if err == nil {
+		t.Fatalf("expected an error, got\n%s", out.String())
+	}
+	if !strings.Contains(err.Error(), "cannot be located") {
+		t.Fatalf("err = %v, want the refusal of the value's lines, not a later check", err)
 	}
 }
 
