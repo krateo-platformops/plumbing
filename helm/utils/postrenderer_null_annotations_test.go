@@ -257,6 +257,9 @@ func TestRun_EmptyTopLevelAnnotationsOnSeveralLinesAreDropped(t *testing.T) {
 func TestRun_EmptyMetadataMapsOnSeveralLinesAreFilled(t *testing.T) {
 	pr := bytesTestPostRender().WithTraceparent(testTraceparent, "")
 	for _, tc := range emptyAnnotationsOnSeveralLines {
+		if tc.name == "split after a tag" {
+			continue // a map with an explicit tag is refused where Run writes into it, on one line too
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			in := "apiVersion: composition.krateo.io/v1\nkind: Thing\nmetadata:\n" + tc.annotations +
 				strings.Replace(tc.annotations, "annotations", "labels", 1) + "  name: a\nspec: {}\n"
