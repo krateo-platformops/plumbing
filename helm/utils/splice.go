@@ -166,6 +166,12 @@ func isNull(n *yaml.Node) bool {
 	return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null"
 }
 
+// unwrittenNull reports the null of a key with nothing behind it. It has no text, and the parser
+// gives it the line of the next token: after a blank line, not the key's (#373).
+func unwrittenNull(n *yaml.Node) bool {
+	return isNull(n) && n.Value == "" && n.Style&yaml.TaggedStyle == 0 && n.Anchor == ""
+}
+
 func isFlow(n *yaml.Node) bool { return n.Style&yaml.FlowStyle != 0 }
 
 func kindName(n *yaml.Node) string {
@@ -684,7 +690,7 @@ func (c *spliceDoc) replaceNullEntry(k *yaml.Node, name, text string) error {
 // `!!map {}`, with or without a trailing comment): the parser has already resolved the value,
 // so the decision is structural. It removes the line when the key begins its line, the value
 // is on that same line (or is the implicit empty value), and no following line is indented
-// deeper than the key before the next sibling. A comment line that follows is not part of
+// deeper than the key before the next sibling (blank lines may follow). A comment line that follows is not part of
 // the entry and stays. It refuses only a value that spans more lines (`key:` with the value on
 // the next line, a flow mapping split over lines), which it cannot remove exactly.
 func (c *spliceDoc) dropEmptyLine(k *yaml.Node, name string, v *yaml.Node) error {
@@ -694,7 +700,7 @@ func (c *spliceDoc) dropEmptyLine(k *yaml.Node, name string, v *yaml.Node) error
 	if indentOf(c.lineText(k.Line)) != k.Column-1 {
 		return refuse("is not on a line the key begins")
 	}
-	if v.Line != k.Line {
+	if v.Line != k.Line && !unwrittenNull(v) {
 		return refuse("is not on the key's line")
 	}
 	if v.Kind == yaml.MappingNode {
