@@ -197,6 +197,9 @@ type transpiler struct {
 	// The ternary raises the estimated cost, so validateDroppingHoisted may drop one the apiserver
 	// refuses, with a warning, instead of failing generation (core-provider#962).
 	substituted map[hoistKey]bool
+	// nested is every rule about the inside of an object in a then/else branch, keyed like hoisted
+	// (nestedbranch.go).
+	nested map[hoistKey]bool
 	// vals is Options.ValuesDefaults; vp is the values path of the node being transpiled and vpOK is
 	// false beneath items / additionalProperties, which have no values path. ternary is set by the
 	// rule being built when it read a substituted literal. See valuesdefaults.go.
@@ -1605,13 +1608,13 @@ func walkDropUnbudgetable(node *apiextensionsv1.JSONSchemaProps, ancestorsBounde
 // generation as before.
 //
 // Each pass drops the hoisted rules with a PER-RULE refusal, all at once. Only when none is left and
-// the schema-wide total is still refused does it drop ONE hoisted contributor (the first in field-path
-// order) and validate again: the total is refused because of the costly rules, and a cheap hoisted
+// the schema-wide total is still refused does it drop ONE contributor (a nested rule before any other,
+// then the first in field-path order) and validate again: the total is refused because of the costly rules, and a cheap hoisted
 // rule that merely contributes to it is carried once they are gone.
 func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResourceDefinition, target celTarget) error {
 	type cand struct {
 		key, rule, inputPath, body string
-		total                      bool
+		total, nested              bool
 		base                       *field.Path
 		top                        string
 	}
@@ -1644,6 +1647,18 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 					sites := map[string]ruleSite{}
 					collectRuleSites(&p, base.Child("properties").Key(top), top, sites)
 					for _, e := range errs {
+						// The apiserver checks a default literal against the rules before it fills in
+						// anything beneath it. A nested rule that refuses the CRD's own default goes.
+						if node, ok := refusedDefault(e.Field); ok {
+							for _, key := range sortedSites(sites) { // warnings come in a fixed order
+								s := sites[key]
+								if strings.HasPrefix(key, node+".") && t.nested[hoistKey{s.inputPath, s.rule}] && !seen[key] {
+									seen[key] = true
+									perRule = append(perRule, cand{key: key, rule: s.rule, inputPath: s.inputPath, body: e.ErrorBody(), nested: true, base: base, top: top})
+								}
+							}
+							continue
+						}
 						key, ok := ruleKey(e.Field)
 						if !ok || seen[key] {
 							continue
@@ -1656,11 +1671,12 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 						// A hoisted rule is dropped on any refusal (plumbing#312). A rule rewritten against
 						// ValuesDefaults only on a BUDGET refusal (cost or length): the ternary is the one thing it adds, and a
 						// compile error in it is a generator bug that must fail generation, not loosen the CRD.
-						if !(t.hoisted[hk] || (t.substituted[hk] && isBudgetRefusal(e))) {
+						// A nested rule is dropped on any refusal: the CRD is then as it was without it.
+						if !(t.hoisted[hk] || t.nested[hk] || (t.substituted[hk] && isBudgetRefusal(e))) {
 							continue
 						}
 						seen[key] = true
-						c := cand{key, s.rule, s.inputPath, e.ErrorBody(), isTotalCostRefusal(e), base, top}
+						c := cand{key, s.rule, s.inputPath, e.ErrorBody(), isTotalCostRefusal(e), t.nested[hk], base, top}
 						if c.total {
 							total = append(total, c)
 						} else {
@@ -1672,7 +1688,12 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 		}
 		chosen := perRule
 		if len(chosen) == 0 && len(total) > 0 {
-			sort.Slice(total, func(i, j int) bool { return total[i].key < total[j].key })
+			sort.Slice(total, func(i, j int) bool {
+				if total[i].nested != total[j].nested {
+					return total[i].nested
+				}
+				return total[i].key < total[j].key
+			})
 			chosen = total[:1]
 		}
 		if len(chosen) == 0 {
@@ -1681,6 +1702,11 @@ func (t *transpiler) validateDroppingHoisted(crd *apiextensionsv1.CustomResource
 		drop := map[string]bool{}
 		for _, c := range chosen {
 			drop[c.key] = true
+			if c.nested {
+				t.warn(c.inputPath, KindConstraintDropped, fmt.Sprintf(
+					"generated rule %q, about the inside of an object, is refused by the apiserver: %s -> dropped", c.rule, c.body))
+				continue
+			}
 			if t.substituted[hoistKey{c.inputPath, c.rule}] {
 				t.warn(c.inputPath, KindConstraintDropped, fmt.Sprintf(
 					"generated rule %q, rewritten against ValuesDefaults, is refused at its position by the apiserver: %s -> dropped",
@@ -1735,6 +1761,15 @@ func isTotalCostRefusal(e *field.Error) bool {
 type ruleSite struct {
 	rule      string
 	inputPath string
+}
+
+func sortedSites(sites map[string]ruleSite) []string {
+	keys := make([]string, 0, len(sites))
+	for k := range sites {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // ruleKey cuts an apiserver error path down to "...x-kubernetes-validations[i]".

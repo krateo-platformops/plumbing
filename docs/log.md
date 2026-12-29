@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-29 — crdgen: what a then/else branch asks of the inside of an object is enforced (#325, stricter)**:
+  `then: {properties: {caRef: {required: [name], properties: {name: {minLength: 1}}}}}` was dropped with a warning; now it is a rule of the CRD, at any depth. It reads the values as helm sees them (`Options.ValuesDefaults`), so the CRD is not stricter than helm. Each such property is a rule of its own: one that the apiserver refuses (cost, length, or the CRD's own default) is dropped alone, with a warning, and the rules from before stay as they were. A CRD generated again can get NEW RULES at the node that carries the `if`. A part that can't be expressed is still dropped and reported, now with its whole path (`property "caRef.name"`).
+
 - **2026-12-29 — kubeutil/observedclient: every write to chosen resources is reported (additive)**:
   `observedclient.New(dyn, observe, resources…)` returns a client that behaves as `dyn` and calls `observe` after each write to one of the resources, with the object before and after it. `Before` is filled only when the request was bound to the version that this client read, so it is never a guess. Dry runs and subresources are not reported.
 
