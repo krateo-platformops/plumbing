@@ -38,6 +38,7 @@ derived from the actual package docs and code.
 | `kubeutil/hasher` | Cumulative, order-dependent hash over JSON-marshalable values — desired-vs-deployed drift detection. |
 | `kubeutil/rbacgen` | Builds least-privilege Role/RoleBinding sets granting one ServiceAccount access to an exact named resource set. |
 | `kubeutil/rbac` | Batched `UserCan` permission checks (SelfSubjectAccessReview) with a TTL cache. |
+| `kubeutil/rbacdiff` | `Of` / `OfObjects`: which permissions a write to a Role or a ClusterRole gave and took, in the audit library's format; object names are never in the result. |
 | `kubeutil/dynamicwatch` | Registers a controller-runtime watch on a GVK not known until runtime, deduping repeat registrations. `Unwatch` ends it when the Kind goes away; it removes the informer from the shared cache. |
 | `kubeutil/secretref` | Reads one key out of a Secret via `dynamic.Interface` (for schema-unknown-at-compile-time reconcilers). |
 | `kubeutil/plurals` | GVK → plural/singular resource-name resolution (`Get`, `ResolveAPINames`). |
