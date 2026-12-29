@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-29 — helm4/engine: a verdict says which permissions a role gained and lost, as in helm/v3 (additive)**:
+  `helm.ObjectVerdict.Rules` is filled as `helm/v3` does since v1.158.0, and also for the roles that a chart's hooks write.
+
 - **2026-12-29 — kubeutil/observedclient: every write to chosen resources is reported (additive)**:
   `observedclient.New(dyn, observe, resources…)` returns a client that behaves as `dyn` and calls `observe` after each write to one of the resources, with the object before and after it. `Before` is filled only when the request was bound to the version that this client read, so it is never a guess. Dry runs and subresources are not reported.
 
