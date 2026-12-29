@@ -1,9 +1,10 @@
-// Package observedclient wraps a dynamic client so that every write sent through it is reported, with the object
+// Package observedclient wraps a dynamic client so that every write to chosen resources is reported, with the object
 // before and after it. A controller whose writes are spread over many functions records them all in one place.
 package observedclient
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,6 +16,10 @@ import (
 
 // Write is one request that was sent and could have changed an object. A dry run and a write to a subresource are not
 // reported.
+//
+// With an Err, Before is what the request was bound to and not what is stored now (a 409), and after a timeout the
+// write may have happened all the same. An accepted delete may only have set the deletionTimestamp of an object that
+// has finalizers.
 type Write struct {
 	Resource        schema.GroupVersionResource
 	Namespace, Name string
@@ -26,15 +31,21 @@ type Write struct {
 	Before *unstructured.Unstructured
 	// After is what the API server returned; nil on an error and for a delete.
 	After *unstructured.Unstructured
-	// Unchanged: the API server accepted the write and stored nothing (the resourceVersion is Before's).
+	// Unchanged: the API server accepted the write and stored nothing (the resourceVersion is Before's). False also
+	// when that is not known: for a patch, an apply, and an update without Before.
 	Unchanged bool
 	Err       error
 }
 
-// New returns a client that behaves as dyn and calls observe after every write, in the caller's goroutine. It holds a
-// copy of each object it reads, so make one for a pass and not for the life of the process.
-func New(dyn dynamic.Interface, observe func(context.Context, Write)) dynamic.Interface {
-	return &client{Interface: dyn, observe: observe, read: map[key]*unstructured.Unstructured{}}
+// New returns a client that behaves as dyn and calls observe after every write to one of resources, in the caller's
+// goroutine. Every other resource is dyn's own: nothing of it is held or reported.
+//
+// It holds a copy of each object of resources that it reads, so make one for a pass and not for the life of the
+// process. observe must neither change the objects it gets nor keep them after it returns: Before is the client's own
+// copy, and After is the object the caller gets and may change. To hand them on, copy them first.
+func New(dyn dynamic.Interface, observe func(context.Context, Write), resource schema.GroupVersionResource, more ...schema.GroupVersionResource) dynamic.Interface {
+	return &client{Interface: dyn, observe: observe, resources: append([]schema.GroupVersionResource{resource}, more...),
+		read: map[key]*unstructured.Unstructured{}}
 }
 
 type key struct {
@@ -44,13 +55,17 @@ type key struct {
 
 type client struct {
 	dynamic.Interface
-	observe func(context.Context, Write)
-	mu      sync.Mutex
-	read    map[key]*unstructured.Unstructured
+	observe   func(context.Context, Write)
+	resources []schema.GroupVersionResource
+	mu        sync.Mutex
+	read      map[key]*unstructured.Unstructured
 }
 
 func (c *client) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
 	n := c.Interface.Resource(gvr)
+	if !slices.Contains(c.resources, gvr) {
+		return n
+	}
 	return &namespaceable{resource: resource{ResourceInterface: n, c: c, gvr: gvr}, all: n}
 }
 
@@ -61,6 +76,12 @@ func (c *client) keep(k key, u *unstructured.Unstructured) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.read[k] = u.DeepCopy() // the caller may change what it got
+}
+
+func (c *client) forget(k key) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.read, k)
 }
 
 // at returns the object last seen at k if it is the version rv.
@@ -160,6 +181,9 @@ func (r *resource) Delete(ctx context.Context, name string, o metav1.DeleteOptio
 	}
 	err := r.ResourceInterface.Delete(ctx, name, o, sub...)
 	if len(o.DryRun) == 0 && len(sub) == 0 {
+		if err == nil {
+			r.c.forget(r.key(name))
+		}
 		r.c.observe(ctx, Write{Resource: r.gvr, Namespace: r.namespace, Name: name, Verb: "delete", Before: before, Err: err})
 	}
 	return err

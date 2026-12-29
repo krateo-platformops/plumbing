@@ -9,8 +9,8 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
-- **2026-12-29 — kubeutil/observedclient: every write through a dynamic client is reported (additive)**:
-  `observedclient.New(dyn, observe)` returns a client that behaves as `dyn` and calls `observe` after each write, with the object before and after it. `Before` is filled only when the request was bound to the version that this client read, so it is never a guess. Dry runs and subresources are not reported.
+- **2026-12-29 — kubeutil/observedclient: every write to chosen resources is reported (additive)**:
+  `observedclient.New(dyn, observe, resources…)` returns a client that behaves as `dyn` and calls `observe` after each write to one of the resources, with the object before and after it. `Before` is filled only when the request was bound to the version that this client read, so it is never a guess. Dry runs and subresources are not reported.
 
 - **2026-12-29 — kubeutil/rbacdiff, helm/v3: a verdict says which permissions a role gained and lost (additive)**:
   `rbacdiff.Of` and `rbacdiff.OfObjects` compare the rules of a Role or a ClusterRole before and after a write, in the audit library's format `access_permission`. `helm.ObjectVerdict.Rules` holds the result for the roles that `helm/v3` writes. It is nil when the change isn't known: a failed write, an uninstall (helm holds the object as rendered), a role above `MaxPermissions` (10,000 single permissions) or `MaxNames` (100,000 object names, counted once for each permission limited to them). `helm4/engine` follows with its next version.

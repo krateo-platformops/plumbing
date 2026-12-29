@@ -16,7 +16,10 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
-var gvr = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+var (
+	gvr     = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	secrets = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+)
 
 func obj(name, color string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
@@ -27,7 +30,7 @@ func obj(name, color string) *unstructured.Unstructured {
 // keeps the old one, as the API server does.
 func server(t *testing.T) *fake.FakeDynamicClient {
 	t.Helper()
-	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "ConfigMapList"})
+	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "ConfigMapList", secrets: "SecretList"})
 	rv := 0
 	dyn.PrependReactor("*", "*", func(a ktesting.Action) (bool, runtime.Object, error) {
 		var u *unstructured.Unstructured
@@ -63,7 +66,7 @@ func TestWrites(t *testing.T) {
 	var got []string
 	c := New(server(t), func(_ context.Context, w Write) {
 		got = append(got, fmt.Sprintf("%s %s/%s %s>%s unchanged=%v err=%v", w.Verb, w.Namespace, w.Name, colorOf(w.Before), colorOf(w.After), w.Unchanged, w.Err != nil))
-	}).Resource(gvr).Namespace("ns")
+	}, gvr).Resource(gvr).Namespace("ns")
 	check := func(step, want string) {
 		t.Helper()
 		if len(got) == 0 && want == "" {
@@ -138,7 +141,7 @@ func TestNamespaces(t *testing.T) {
 		if w.Verb == "update" {
 			before = append(before, w.Namespace+"="+colorOf(w.Before))
 		}
-	})
+	}, gvr)
 	objs := map[string]*unstructured.Unstructured{}
 	for ns, color := range map[string]string{"x": "red", "y": "blue", "": "grey"} {
 		u := obj("a", color)
@@ -178,13 +181,45 @@ func TestList(t *testing.T) {
 		t.Fatal(err)
 	}
 	var before string
-	c := New(dyn, func(_ context.Context, w Write) { before = colorOf(w.Before) }).Resource(gvr)
-	l, err := c.List(ctx, metav1.ListOptions{}) // in all namespaces
+	c := New(dyn, func(_ context.Context, w Write) { before = colorOf(w.Before) }, gvr)
+	l, err := c.Resource(gvr).List(ctx, metav1.ListOptions{}) // in all namespaces
 	if err != nil {
 		t.Fatal(err)
 	}
 	rv := l.Items[0].GetResourceVersion()
-	if err := c.Namespace("ns").Delete(ctx, "a", metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &rv}}); err != nil || before != "red" {
+	if err := c.Resource(gvr).Namespace("ns").Delete(ctx, "a", metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &rv}}); err != nil || before != "red" {
 		t.Errorf("%v, before %q, want red", err, before)
+	}
+	if n := len(c.(*client).read); n != 0 {
+		t.Errorf("%d objects held after the delete", n)
+	}
+}
+
+// A resource that wasn't chosen goes straight to the wrapped client: nothing is held or reported.
+func TestOtherResources(t *testing.T) {
+	ctx := context.Background()
+	reported := 0
+	c := New(server(t), func(context.Context, Write) { reported++ }, gvr)
+	r := c.Resource(secrets).Namespace("ns")
+	u := obj("s", "red")
+	u.SetKind("Secret")
+	u, err := r.Create(ctx, u, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(ctx, "s", metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := c.Resource(secrets).List(ctx, metav1.ListOptions{}); err != nil || len(l.Items) != 1 {
+		t.Fatal(err, l)
+	}
+	if _, err := r.Update(ctx, u, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete(ctx, "s", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(c.(*client).read); n != 0 || reported != 0 {
+		t.Errorf("held %d objects and reported %d writes", n, reported)
 	}
 }
