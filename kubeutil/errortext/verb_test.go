@@ -1,10 +1,10 @@
 package errortext
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
-	"errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -67,6 +67,45 @@ func TestForbiddenHeadIsTheServersOwn(t *testing.T) {
 	for _, msg := range []string{"403 Forbidden; no right to PLANTED", "403 Forbidden; no right to planted", "403 Forbidden; no right to get PLANTED"} {
 		if got := PublicText(statusErr(forbidden(msg)), widget, "create"); strings.Contains(got, "no right to") {
 			t.Errorf("%q: %q", msg, got)
+		}
+	}
+}
+
+// When a policy or a webhook refused, no right of the caller is missing, whatever the refusal's own text says: a
+// webhook whose own call was refused may send one of our texts.
+func TestForbiddenByAWebhookNamesNoVerb(t *testing.T) {
+	const ours, theirs = "get Secret a/b failed: 403 Forbidden; no right to get", `secrets "b" is forbidden: User "u" cannot get resource "secrets" in API group "" in the namespace "a"`
+	for _, text := range []string{ours, theirs} {
+		for _, msg := range []string{
+			`admission webhook "x.example.com" denied the request: ` + text,
+			`admission webhook denied the request: ` + text,
+			`widgets.et.example.test "w" is forbidden: ValidatingAdmissionPolicy 'p.example.com' with binding 'b' denied request: ` + text,
+			`Internal error occurred: failed calling webhook "x.example.com": ` + text,
+		} {
+			for _, o := range []Object{widget, secret, {}} {
+				for _, got := range []string{PublicText(statusErr(forbidden(msg)), o, "apply"), PublicStatus(forbidden(msg), o, "apply").Message} {
+					if strings.Contains(got, "no right to") {
+						t.Errorf("%q for %+v: %q", msg, o, got)
+					}
+				}
+			}
+		}
+	}
+	// A policy's refusal that stands in a cause, beside a message that reads like a missing right.
+	st := forbidden(theirs)
+	st.Details = &metav1.StatusDetails{Kind: "widgets", Causes: []metav1.StatusCause{{Message: `ValidatingAdmissionPolicy 'p.example.com' with binding 'b' denied request: no`}}}
+	if got := PublicText(statusErr(st), widget, "apply"); strings.Contains(got, "no right to") || !strings.Contains(got, "p.example.com") {
+		t.Errorf("a refusal in a cause: %q", got)
+	}
+	// The texts we write ourselves, for each form of what stands in front, are read back.
+	for _, o := range []Object{widget, secret, {}, {Kind: "Widget"}, {Name: "w"}, {Namespace: "n"}} {
+		for _, step := range []string{"", "apply", "read back"} {
+			st := forbidden(theirs)
+			st.Details = &metav1.StatusDetails{Kind: "widgets"}
+			once := PublicStatus(st, o, step)
+			if twice := PublicStatus(once, o, step); !strings.HasSuffix(once.Message, "; no right to get") || !strings.HasSuffix(twice.Message, "; no right to get") {
+				t.Errorf("%+v %q: once %q, twice %q", o, step, once.Message, twice.Message)
+			}
 		}
 	}
 }

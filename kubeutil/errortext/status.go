@@ -86,8 +86,10 @@ func refusedVerb(s metav1.Status) string {
 	return m[1]
 }
 
-// refusedPublic is the end of the text PublicStatus writes, so that a status made public twice keeps the verb.
-var refusedPublic = regexp.MustCompile(`403 Forbidden(?:, [A-Za-z0-9.-]{1,63})?; no right to ([a-z]{1,20})$`)
+// refusedPublic is the whole text PublicStatus writes for a missing right, with what prefix can put in front, so
+// that a status made public twice keeps the verb. Anything before it, such as the words of a webhook whose own
+// call was refused, is not ours.
+var refusedPublic = regexp.MustCompile(`^(?:[A-Za-z0-9.:_/?-]+(?: [A-Za-z0-9.:_/?-]+){0,2} failed: )?403 Forbidden(?:, [A-Za-z0-9.:_/?-]{1,63})?; no right to ([a-z]{1,20})$`)
 
 // refusedHead is forbiddenPrefix, or the same without a name, as for a list or a create.
 var refusedHead = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(?: "[A-Za-z0-9.:_-]{0,253}")? is forbidden: `)
@@ -97,7 +99,6 @@ func analyse(s metav1.Status, obj Object, o *options) view {
 	if s.Details != nil {
 		v.retry = s.Details.RetryAfterSeconds // a number, kept as it is: SuggestsClientDelay reads it
 	}
-	v.verb = refusedVerb(s)
 	objUnknown := obj.unknown()
 	named := trustedKind(s) != ""
 	unknown := objUnknown && !named
@@ -134,6 +135,7 @@ func analyse(s metav1.Status, obj Object, o *options) view {
 			return v // as for any other refusal: no causes
 		}
 	}
+	v.verb = refusedVerb(s) // only here: when a policy or webhook refused, no right of the caller is missing
 	if s.Details != nil {
 		for _, c := range s.Details.Causes {
 			if pc, ok := publicCause(c, secret, custom); ok {
