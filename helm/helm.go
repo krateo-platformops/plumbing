@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/krateo-platformops/plumbing/kubeutil/rbacdiff"
 	"io"
 	"sort"
 	"time"
@@ -13,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
+
+	"github.com/krateo-platformops/plumbing/kubeutil/rbacdiff"
 )
 
 // Release is a version-agnostic representation of a Helm release.

@@ -1,5 +1,6 @@
 // Package rbacdiff says which permissions a write to a Role or a ClusterRole gave and took, in the form an audit
-// record holds them (github.com/krateo-platformops/audit, format access_permission).
+// record holds them (github.com/krateo-platformops/audit, format access_permission). The size of the comparison is
+// limited by MaxPermissions and MaxNames.
 package rbacdiff
 
 import (
@@ -13,6 +14,10 @@ import (
 
 // MaxPermissions is the most single permissions a role may grant, before or after, to be compared.
 const MaxPermissions = 10000
+
+// MaxNames is the most object names that are compared on a side, counted once for each permission limited to them.
+// Without it a role of a few kB that names 1,000 objects needs a gigabyte.
+const MaxNames = 100000
 
 // Difference is what changed between two states of a role. Nil means not known, which is not "nothing changed".
 type Difference struct {
@@ -31,7 +36,7 @@ type permission struct {
 }
 
 // Of compares the rules of a role before and after a write; nil rules are no rules. It returns nil when a side
-// grants more than MaxPermissions.
+// is above MaxPermissions or MaxNames.
 func Of(before, after []rbacv1.PolicyRule) *Difference {
 	b, ok := permissions(before)
 	if !ok {
@@ -110,10 +115,11 @@ func rulesOf(o runtime.Object) (rules []rbacv1.PolicyRule, ok bool) {
 }
 
 func permissions(rules []rbacv1.PolicyRule) (map[string]permission, bool) {
-	n := 0
+	n, names := 0, 0
 	for _, r := range rules {
 		n += len(r.Verbs) * (len(r.APIGroups)*len(r.Resources) + len(r.NonResourceURLs))
-		if n > MaxPermissions {
+		names += len(r.Verbs) * len(r.APIGroups) * len(r.Resources) * len(r.ResourceNames)
+		if n > MaxPermissions || names > MaxNames {
 			return nil, false
 		}
 	}

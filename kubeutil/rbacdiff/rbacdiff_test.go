@@ -63,6 +63,28 @@ func TestOf_TooMany(t *testing.T) {
 	}
 }
 
+// The names are counted over all rules, once for each permission they limit.
+func TestOf_TooManyNames(t *testing.T) {
+	list := func(p string, n int) (out []string) {
+		for i := range n {
+			out = append(out, p+strconv.Itoa(i))
+		}
+		return out
+	}
+	atLimit := rule(l{"get", "list"}, l{"", "apps"}, list("r", 25), list("n", MaxNames/100))
+	if d := Of([]rbacv1.PolicyRule{atLimit}, []rbacv1.PolicyRule{atLimit}); d == nil {
+		t.Error("at the limit: not compared")
+	}
+	above := []rbacv1.PolicyRule{atLimit, rule(l{"get"}, l{""}, l{"pods"}, l{"one"})}
+	if Of(nil, above) != nil || Of(above, nil) != nil {
+		t.Error("above the limit: compared")
+	}
+	big := []rbacv1.PolicyRule{rule(list("v", 100), l{""}, list("r", 100), list("n", 1000))}
+	if n := testing.AllocsPerRun(1, func() { _ = Of(big, big) }); n > 10 {
+		t.Errorf("a role far above the limit costs %.0f allocations before it is refused", n)
+	}
+}
+
 func TestOfObjects(t *testing.T) {
 	rules := []rbacv1.PolicyRule{rule(l{"get"}, l{""}, l{"pods"}, nil)}
 	un := func(kind, group string, rules any) *unstructured.Unstructured {
