@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-29 — http/request: which object an error answer is about (additive, plumbing#371)**:
+  `RequestOptions.ErrorDetails` makes `Do` return the `name`, `group` and `kind` of an error answer's `details` in `Status.Details`, so that a caller can tell a missing object from a missing address or kind. Nothing else of the details is returned, and without the option nothing changes.
+
 - **2026-12-29 — kubeutil/observedclient: every write to chosen resources is reported (additive)**:
   `observedclient.New(dyn, observe, resources…)` returns a client that behaves as `dyn` and calls `observe` after each write to one of the resources, with the object before and after it. `Before` is filled only when the request was bound to the version that this client read, so it is never a guess. Dry runs and subresources are not reported.
 
