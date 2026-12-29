@@ -5,6 +5,7 @@ import (
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"github.com/krateo-platformops/plumbing/kubeutil/content"
+	"github.com/krateo-platformops/plumbing/kubeutil/rbacdiff"
 	"helm.sh/helm/v3/pkg/kube"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -65,7 +66,7 @@ func objectVerdicts(in verdictInputs) (verdicts []helmconfig.ObjectVerdict, comp
 			out = append(out, verdictOf(info, info.Object, "create", helmconfig.ChangeCreateFailed))
 			continue
 		}
-		out = append(out, verdictOf(info, info.Object, "create", helmconfig.ChangeCreated))
+		out = append(out, withRules(verdictOf(info, info.Object, "create", helmconfig.ChangeCreated), nil, info.Object))
 	}
 	createdKeys := make(map[string]bool, len(in.created))
 	for _, info := range in.created {
@@ -76,7 +77,7 @@ func objectVerdicts(in verdictInputs) (verdicts []helmconfig.ObjectVerdict, comp
 		applied[infoKey(info)] = true
 	}
 	for _, info := range in.deleted {
-		out = append(out, verdictOf(info, info.Object, "delete", helmconfig.ChangeDeleted))
+		out = append(out, deletedVerdict(info))
 	}
 	for _, info := range in.target {
 		key := infoKey(info)
@@ -110,9 +111,9 @@ func objectVerdicts(in verdictInputs) (verdicts []helmconfig.ObjectVerdict, comp
 		case err != nil:
 			out = append(out, verdictOf(info, info.Object, updateVerb, helmconfig.ChangeCompareFailed))
 		case contentChanged:
-			out = append(out, verdictOf(info, info.Object, updateVerb, helmconfig.ChangeSpec))
+			out = append(out, withRules(verdictOf(info, info.Object, updateVerb, helmconfig.ChangeSpec), before, info.Object))
 		default:
-			out = append(out, verdictOf(info, info.Object, updateVerb, helmconfig.ChangeMetadataOnly))
+			out = append(out, withRules(verdictOf(info, info.Object, updateVerb, helmconfig.ChangeMetadataOnly), before, info.Object))
 		}
 	}
 	byKey := make(map[string]*resource.Info, len(in.current))
@@ -143,6 +144,22 @@ func objectVerdicts(in verdictInputs) (verdicts []helmconfig.ObjectVerdict, comp
 
 func verdictKey(v helmconfig.ObjectVerdict) string {
 	return v.Group + "/" + v.Version + "/" + v.Resource + "/" + v.Namespace + "/" + v.Name + "/" + string(v.Change)
+}
+
+// withRules adds what a write to a role gave and took; before and after are the server's objects.
+func withRules(v helmconfig.ObjectVerdict, before, after runtime.Object) helmconfig.ObjectVerdict {
+	v.Rules = rbacdiff.OfObjects(before, after)
+	return v
+}
+
+// deletedVerdict is a deletion helm reports as done. The rules it took are known only when helm read the object
+// first (it does before it prunes a child): an uninstall holds the object as the chart rendered it.
+func deletedVerdict(info *resource.Info) helmconfig.ObjectVerdict {
+	v := verdictOf(info, info.Object, "delete", helmconfig.ChangeDeleted)
+	if !writeConfirmed(info) {
+		return v
+	}
+	return withRules(v, info.Object, nil)
 }
 
 // verdictOf names info's child. The resource comes from the REST mapping helm used to send the

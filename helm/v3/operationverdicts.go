@@ -68,7 +68,7 @@ func deleteVerdicts(asked, deleted kube.ResourceList, get func(*resource.Info) (
 	gone := make(map[string]bool, len(deleted))
 	for _, info := range deleted {
 		gone[infoKey(info)] = true
-		out = append(out, verdictOf(info, info.Object, "delete", helmconfig.ChangeDeleted))
+		out = append(out, deletedVerdict(info))
 	}
 	for _, info := range asked {
 		if gone[infoKey(info)] {

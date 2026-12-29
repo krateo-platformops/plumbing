@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
+
+	"github.com/krateo-platformops/plumbing/kubeutil/rbacdiff"
 )
 
 // Release is a version-agnostic representation of a Helm release.
@@ -401,6 +403,9 @@ type ObjectVerdict struct {
 	// verb the release asked for, although helm sent nothing for a kept one.
 	Verb   string
 	Change ObjectChange
+	// Rules is what a confirmed write to a Role or a ClusterRole gave and took. Nil when it is not known: another
+	// kind, a failed or unsent write, a deletion whose object was not read from the server, a role with too many rules.
+	Rules *rbacdiff.Difference
 }
 
 // ObjectChange is how a child changed. It states what happened; whether a change counts (for an

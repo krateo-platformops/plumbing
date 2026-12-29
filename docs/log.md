@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-29 — kubeutil/rbacdiff, helm/v3: a verdict says which permissions a role gained and lost (additive)**:
+  `rbacdiff.Of` and `rbacdiff.OfObjects` compare the rules of a Role or a ClusterRole before and after a write, in the audit library's format `access_permission`. `helm.ObjectVerdict.Rules` holds the result for the roles that `helm/v3` writes. It is nil when the change isn't known: a failed write, an uninstall (helm holds the object as rendered), a role above `MaxPermissions` (10,000 single permissions) or `MaxNames` (100,000 object names, counted once for each permission limited to them). `helm4/engine` follows with its next version.
+
 - **2026-12-26 — helm4/engine: a refused chart schema names its fields, as in helm/v3 (additive)**:
   `*helm.ValuesSchemaError` with the same fields and the same text. In both, a `global` that is refused by `propertyNames` counts as `GlobalNotAllowed` too.
 
