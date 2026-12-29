@@ -27,6 +27,15 @@ type RequestOptions struct {
 	ResponseHandler func(io.ReadCloser) error
 	ErrorKey        string
 	ContinueOnError bool
+	// ErrorDetails makes Do return, in Status.Details, which object an
+	// upstream's error Status is about: the name, group and kind of its
+	// "details", and nothing else of them. It tells a 404 about the object
+	// from one about an address or a kind the cluster doesn't have. For a
+	// missing object an apiserver's kind is the plural resource
+	// ("configmaps"), not the Kind. Details stays nil when the answer says
+	// none of the three, when its details don't decode, and when the body
+	// isn't a Status or is over the size limit.
+	ErrorDetails bool
 }
 
 type RequestInfo struct {
@@ -119,7 +128,8 @@ func Do(ctx context.Context, opts RequestOptions) *response.Status {
 		// else. response.Status has since gained Details; an upstream's
 		// "details" (an apiserver's carries the object's name and uid) is not
 		// part of what Do returns, so it is taken here by a field that
-		// shadows Status.Details, accepts any JSON value, and is dropped.
+		// shadows Status.Details, accepts any JSON value, and is dropped,
+		// but for what RequestOptions.ErrorDetails asks for.
 		// Without it a body with details would start returning them, and a
 		// body whose "details" is not an object would stop decoding.
 		var envelope struct {
@@ -135,6 +145,9 @@ func Do(ctx context.Context, opts RequestOptions) *response.Status {
 			return response.New(respo.StatusCode, errors.New(upstreamErrorText(respo.StatusCode, dat, truncated)))
 		}
 
+		if opts.ErrorDetails {
+			envelope.Status.Details = aboutObject(envelope.Details)
+		}
 		return &envelope.Status
 	}
 
@@ -150,6 +163,17 @@ func Do(ctx context.Context, opts RequestOptions) *response.Status {
 	}
 
 	return response.New(http.StatusNoContent, nil)
+}
+
+// aboutObject is the name, group and kind of an error answer's details, or nil
+// when they don't decode or say none of the three. The uid, the causes and
+// everything else are left out.
+func aboutObject(raw json.RawMessage) *response.StatusDetails {
+	var all response.StatusDetails
+	if len(raw) == 0 || json.Unmarshal(raw, &all) != nil || all.Name == "" && all.Group == "" && all.Kind == "" {
+		return nil
+	}
+	return &response.StatusDetails{Name: all.Name, Group: all.Group, Kind: all.Kind}
 }
 
 // upstreamErrorText is the message for an upstream's error body that isn't a
