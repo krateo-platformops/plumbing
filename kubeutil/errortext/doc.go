@@ -44,6 +44,9 @@
 //     only the status's own details name a Secret): the code and reason, and for each cause only the FIRST
 //     part of its path when that is one of data, stringData, type, immutable, metadata or patch, and the
 //     cause's type. No key, no index, no cause text. The name of a refusing policy is the one thing a refusal adds (next item).
+//   - A refusal for a missing right (403 Forbidden, "User ... cannot get resource ..."): also the verb ("no
+//     right to get"), read only at the place where the authorizer writes it and only when it is a verb a
+//     role can hold. The user, the resource and the namespace of the sentence are not shown.
 //   - A refusal by an admission policy or webhook: only that it was refused and, when the server names
 //     it in a place that can be separated for certain, the name of the policy. The text of the policy is
 //     shown only for a policy the caller lists with [WithPolicyTexts], marked as the policy's own text,

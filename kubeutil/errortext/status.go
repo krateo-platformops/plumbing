@@ -55,7 +55,44 @@ type view struct {
 	policy string // the sentence of a refusal by an admission policy, when there is one
 	kind   string // the kind of the details, when the caller gave none
 	pinfo  policyInfo
+	verb   string // the verb a missing right refused, one of refusedVerbs, or ""
 }
+
+// refusedVerbs are the verbs a role can hold for a resource. Only these words are ever shown.
+var refusedVerbs = map[string]bool{
+	"get": true, "list": true, "watch": true, "create": true, "update": true, "patch": true, "delete": true,
+	"deletecollection": true, "bind": true, "escalate": true, "impersonate": true,
+}
+
+// missingRight is what the API server's authorizer writes after "is forbidden: ". The user is quoted by the server
+// and is passed over, never shown.
+var missingRight = regexp.MustCompile(`^User "(?:[^"\\]|\\.){0,512}" cannot ([a-z]{1,20}) resource "`)
+
+// refusedVerb is the verb a missing right refused. It is read only where the authorizer writes it, and only a word
+// of refusedVerbs is returned.
+func refusedVerb(s metav1.Status) string {
+	if s.Reason != metav1.StatusReasonForbidden {
+		return ""
+	}
+	var m []string
+	if loc := refusedHead.FindStringIndex(s.Message); loc != nil {
+		m = missingRight.FindStringSubmatch(s.Message[loc[1]:])
+	} else {
+		m = refusedPublic.FindStringSubmatch(s.Message)
+	}
+	if m == nil || !refusedVerbs[m[1]] {
+		return ""
+	}
+	return m[1]
+}
+
+// refusedPublic is the whole text PublicStatus writes for a missing right, with what prefix can put in front, so
+// that a status made public twice keeps the verb. Anything before it, such as the words of a webhook whose own
+// call was refused, is not ours.
+var refusedPublic = regexp.MustCompile(`^(?:[A-Za-z0-9.:_/?-]+(?: [A-Za-z0-9.:_/?-]+){0,2} failed: )?403 Forbidden(?:, [A-Za-z0-9.:_/?-]{1,63})?; no right to ([a-z]{1,20})$`)
+
+// refusedHead is forbiddenPrefix, or the same without a name, as for a list or a create.
+var refusedHead = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(?: "[A-Za-z0-9.:_-]{0,253}")? is forbidden: `)
 
 func analyse(s metav1.Status, obj Object, o *options) view {
 	v := view{status: statusWord(s.Status), reason: knownReason(s.Reason), code: knownCode(s.Code)}
@@ -98,6 +135,7 @@ func analyse(s metav1.Status, obj Object, o *options) view {
 			return v // as for any other refusal: no causes
 		}
 	}
+	v.verb = refusedVerb(s) // only here: when a policy or webhook refused, no right of the caller is missing
 	if s.Details != nil {
 		for _, c := range s.Details.Causes {
 			if pc, ok := publicCause(c, secret, custom); ok {
@@ -181,6 +219,9 @@ func (v view) message(obj Object, step string) string {
 	}
 	if v.kind != "" {
 		sb.WriteString(", " + v.kind)
+	}
+	if v.verb != "" {
+		sb.WriteString("; no right to " + v.verb)
 	}
 	if v.policy != "" {
 		sb.WriteString("; " + v.policy)

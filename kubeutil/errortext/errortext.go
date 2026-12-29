@@ -160,6 +160,7 @@ const (
 // Everything that can appear in the text, and nothing else:
 //   - the step, the kind, the namespace and the name that the caller passes;
 //   - the HTTP code of an API status, and its reason when metav1 defines it;
+//   - for a missing right (403 Forbidden): the refused verb, when it is one a role can hold;
 //   - for each cause: its type when the API server defines it, and the field path up to the first part
 //     that is not a plain field name, a map field (data, labels, ...) or, for a custom resource, the
 //     second name; the words "value not shown";
