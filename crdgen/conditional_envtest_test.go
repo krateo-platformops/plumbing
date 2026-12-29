@@ -43,7 +43,11 @@ func TestEnvtest_ConditionalConstraintsAreEnforced(t *testing.T) {
 	    "properties":{"type":{"type":"string","enum":["ClusterIP","NodePort"],"default":"ClusterIP"},
 	      "nodePort":{"type":"integer","minimum":30000,"maximum":32767}},
 	    "if":{"properties":{"type":{"const":"NodePort"}}},
-	    "then":{"required":["nodePort"]}}}}`
+	    "then":{"required":["nodePort"]}},
+	  "auth":{"type":"object",
+	    "properties":{"on":{"type":"boolean"},"caRef":{"type":"object","properties":{"name":{"type":"string"}}}},
+	    "if":{"required":["on"],"properties":{"on":{"const":true}}},
+	    "then":{"required":["caRef"],"properties":{"caRef":{"required":["name"],"properties":{"name":{"minLength":1}}}}}}}}`
 	out, err := Generate(Options{Group: "composition.krateo.io", Version: "v1", Kind: "Probe", SpecSchema: []byte(spec)})
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +81,8 @@ func TestEnvtest_ConditionalConstraintsAreEnforced(t *testing.T) {
 		{"service": map[string]any{}},
 		{},
 		{"service": map[string]any{"type": "NodePort", "nodePort": 30001}},
+		{"auth": map[string]any{"on": true, "caRef": map[string]any{"name": "ca"}}},
+		{"auth": map[string]any{"on": false, "caRef": map[string]any{}}},
 	} {
 		if err := create(ok); err != nil {
 			t.Errorf("refused %v: %v", ok, err)
@@ -86,6 +92,8 @@ func TestEnvtest_ConditionalConstraintsAreEnforced(t *testing.T) {
 		sa(map[string]any{"create": false, "name": ""}),
 		sa(map[string]any{"create": false}),
 		{"service": map[string]any{"type": "NodePort"}},
+		{"auth": map[string]any{"on": true, "caRef": map[string]any{}}},           // plumbing#325
+		{"auth": map[string]any{"on": true, "caRef": map[string]any{"name": ""}}}, // plumbing#325
 	} {
 		if err := create(bad); err == nil {
 			t.Errorf("admitted %v, which the schema refuses", bad)

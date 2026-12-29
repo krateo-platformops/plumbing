@@ -376,7 +376,7 @@ func notValueSchema(m *schemas.Type, nodeType string) (*apiextensionsv1.JSONSche
 // The condition must translate completely: dropping a conjunct of `if` would widen it and apply
 // then/else where the schema doesn't, refusing objects the schema accepts. A branch may translate
 // in part: a property constraint it can't express is dropped and reported, and the rest of the
-// branch is enforced.
+// branch is enforced. What a branch asks of the inside of an object is in nestedbranch.go.
 func (t *transpiler) emitIfThenElse(out *apiextensionsv1.JSONSchemaProps, node *schemas.Type, path string) {
 	if node.If == nil {
 		return
@@ -404,28 +404,42 @@ func (t *transpiler) emitIfThenElse(out *apiextensionsv1.JSONSchemaProps, node *
 			return
 		}
 		t.ternary = false
-		cons, dropped, ok := t.celCond(out, b, false)
+		flat, nested := splitNested(out, b)
+		cons, dropped, ok := t.celCond(out, flat, false)
 		if !ok {
 			t.warn(path, KindConstraintDropped, name+" not expressible in CEL -> dropped")
 			return
 		}
-		for _, d := range dropped {
-			t.warn(path, KindConstraintDropped, fmt.Sprintf("%s: %s -> dropped", name, d))
-		}
-		if cons == "" {
-			return
-		}
-		rule := fmt.Sprintf(format, cond, cons)
-		if t.valuesOn() && cond == "true" {
-			// The condition holds for every object, so then is unconditional and else never applies.
-			if !isThen {
-				return
+		report := func(dropped []string) {
+			for _, d := range dropped {
+				t.warn(path, KindConstraintDropped, fmt.Sprintf("%s: %s -> dropped", name, d))
 			}
-			rule = cons
 		}
-		t.addRule(out, rule, "conditional constraint ("+name+")")
-		if condTernary || t.ternary {
+		report(dropped)
+		add := func(cons string) (rule string) {
+			if cons == "" {
+				return ""
+			}
+			rule = fmt.Sprintf(format, cond, cons)
+			if t.valuesOn() && cond == "true" {
+				// The condition holds for every object, so then is unconditional and else never applies.
+				if !isThen {
+					return ""
+				}
+				rule = cons
+			}
+			t.addRule(out, rule, "conditional constraint ("+name+")")
+			return rule
+		}
+		if rule := add(cons); rule != "" && (condTernary || t.ternary) {
 			t.markSubstituted(path, rule)
+		}
+		for _, k := range nested {
+			cons, dropped := t.nestedProperty(*out, "self", k, k, nil, b.Properties[k])
+			report(dropped)
+			if rule := add(cons); rule != "" {
+				t.markNested(path, rule)
+			}
 		}
 	}
 	branch(node.Then, "then", "!(%s) || (%s)", true)

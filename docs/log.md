@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-29 — crdgen: what a then/else branch asks of the inside of an object is enforced (#325, stricter)**:
+  `then: {properties: {caRef: {required: [name], properties: {name: {minLength: 1}}}}}` was dropped with a warning; now it is a rule of the CRD, at any depth. It reads the values as helm sees them (`Options.ValuesDefaults`), so the CRD is not stricter than helm. Each such property is a rule of its own: one that the apiserver refuses (cost, length, or the CRD's own default) is dropped alone, with a warning, and the rules from before stay as they were. A CRD generated again can get NEW RULES at the node that carries the `if`. A stored object that breaks one can then be refused at its next write, where so far only helm's rendering failed. A part that can't be expressed is still dropped and reported, now with its whole path (`property "caRef.name"`).
+
 - **2026-12-29 — helm4/engine: a verdict says which permissions a role gained and lost, as in helm/v3 (additive)**:
   `helm.ObjectVerdict.Rules` is filled as `helm/v3` does since v1.158.0, and also for the roles that a chart's hooks write.
 
