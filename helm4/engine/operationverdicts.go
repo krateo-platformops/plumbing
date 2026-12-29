@@ -92,7 +92,7 @@ func hookVerdicts(writes []kubeWrite) []helmconfig.ObjectVerdict {
 			case w.op == opDelete && !gone[key]:
 				add(info, before, "delete", helmconfig.ChangeDeleteNotDone)
 			case w.op == opDelete:
-				add(info, before, "delete", helmconfig.ChangeDeleted)
+				out = append(out, withRules(verdictOf(info, before, "delete", helmconfig.ChangeDeleted), before, nil))
 			case w.op != opCreate:
 			case uidOf(info.Object) == "": // helm refreshes what it created from the server's answer
 				change := helmconfig.ChangeCreateFailed
@@ -108,10 +108,10 @@ func hookVerdicts(writes []kubeWrite) []helmconfig.ObjectVerdict {
 				case err != nil:
 					add(info, info.Object, "patch", helmconfig.ChangeCompareFailed)
 				case changed:
-					add(info, info.Object, "patch", helmconfig.ChangeSpec)
+					out = append(out, withRules(verdictOf(info, info.Object, "patch", helmconfig.ChangeSpec), before, info.Object))
 				}
 			default:
-				add(info, info.Object, "create", helmconfig.ChangeCreated)
+				out = append(out, withRules(verdictOf(info, info.Object, "create", helmconfig.ChangeCreated), nil, info.Object))
 			}
 		}
 	}
@@ -137,7 +137,7 @@ func deleteVerdicts(asked, deleted kube.ResourceList, get func(*resource.Info) (
 	gone := make(map[string]bool, len(deleted))
 	for _, info := range deleted {
 		gone[infoKey(info)] = true
-		out = append(out, verdictOf(info, info.Object, "delete", helmconfig.ChangeDeleted))
+		out = append(out, deletedVerdict(info))
 	}
 	for _, info := range asked {
 		if gone[infoKey(info)] {
