@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2026-12-29 — helm4/engine: a verdict says which permissions a role gained and lost, as in helm/v3 (additive)**:
+  `helm.ObjectVerdict.Rules` is filled as `helm/v3` does since v1.158.0, and also for the roles that a chart's hooks write.
+
 - **2026-12-29 — http/request: which object an error answer is about (additive, plumbing#371)**:
   `RequestOptions.ErrorDetails` makes `Do` return the `name`, `group` and `kind` of an error answer's `details` in `Status.Details`, so that a caller can tell a missing object from a missing address or kind. Nothing else of the details is returned, and without the option nothing changes.
 
