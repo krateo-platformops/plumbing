@@ -47,6 +47,6 @@ and push to `main`).
 
 ## Docs freshness
 
-`docs/llms.txt` pins this bundle to the release tag; when tagging, update the pin
-and review the core files' `timestamp` (CI warns when a doc timestamp trails the
+`docs/llms.txt` lists every file under `docs/` and names no version. A PR that adds, moves or removes
+one updates the list. When tagging, review the core files' `timestamp` (CI warns when a doc timestamp trails the
 latest tag).

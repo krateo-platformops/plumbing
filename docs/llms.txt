@@ -1,5 +1,5 @@
-# plumbing — LLM doc index (pinned: v1.13.2)
-# One line per file; regenerate the pin on release.
+# plumbing: LLM doc index. Read the files at the tag you use.
+# One line per file. Tags: vX.Y.Z for the module, helm4/vX.Y.Z for the helm4 module.
 docs/index.md: the map of this bundle — what the shared Go library is, links to everything
 docs/overview.md: package design — the helm apply-if-changed Reconcile engine, crdgen, kubeutil, labels, and how core-provider/CDC consume them
 docs/usage.md: go get + the exact-tag version-pinning conventions consumers follow + the bump chain

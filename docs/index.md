@@ -33,7 +33,7 @@ only: no binary, no image, no chart — releases are plain git tags.
 - [examples](./examples.md) — the runnable example under `examples/`.
 - [release](./release.md) — how a release ships (tag-only, no OCI artifact).
 - [log](./log.md) — curated history.
-- [llms.txt](./llms.txt) — the version-pinned agent index of this bundle.
+- [llms.txt](./llms.txt) — the index of this bundle for assistants: read the files at the tag you use.
 
 ## Deeper, code-adjacent docs
 
