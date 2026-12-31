@@ -29,7 +29,7 @@ import (
 //     recorded, and the recovery of a stuck release must not hold the release pending-rollback for
 //     another Timeout; neither has a readiness the caller can act on (a restored child that is not
 //     ready is the reason it was rolled back). Uninstall has nothing to become ready, only to be gone,
-//     and hookOnly here carries a REAL WaitForDelete (deleteWaiter), so it waits for the children to be
+//     and hookOnly here carries a REAL WaitForDelete (namedWaiter), so it waits for the children to be
 //     deleted, as Helm 3 did.
 //
 // The library does not choose for the caller: the config field is mandatory, and the doc above is the
@@ -422,7 +422,7 @@ func (c *Client) result(r any, err error) (*helm.Release, error) {
 }
 
 // Uninstall removes release name and waits, within o.Timeout, for the children to be gone: under
-// WaitHookOnly through the plumbing waiter's real WaitForDelete (see deleteWaiter), under
+// WaitHookOnly through the plumbing waiter's real WaitForDelete (see namedWaiter), under
 // WaitStatusWatcher through Helm's. A child that still exists when the Timeout ends is a *WaitError
 // with Phase WaitPhaseDelete.
 //

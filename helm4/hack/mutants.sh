@@ -84,8 +84,8 @@ run wait-options-dropped-on-uninstall actions.go '	a.WaitStrategy, a.Timeout = w
 run krateo-reader-not-wired wait.go '		kube.WithKStatusReaders(c.krateoReader()),
 ' '' 'TestEveryActionCarriesTheKrateoReaderAndAContext|TestEnvtestKrateoReaderJudgesACustomResourceByItsReadyCondition' envtest
 run krateo-reader-treats-false-as-ready wait.go '			return &status.Result{Status: status.FailedStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil' '			return &status.Result{Status: status.CurrentStatus, Message: fmt.Sprintf("Ready=%s/%s: %s", st, reason, msg)}, nil' 'TestKrateoStatusTerminalFalseIsFailed|TestEnvtestKrateoReaderJudgesACustomResourceByItsReadyCondition' envtest
-run waitfordelete-returns-at-once wait.go 'func (w *deleteWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {' 'func (w *deleteWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
-	return nil' 'TestHookOnlyWaiterGetsARealWaitForDelete|TestEnvtestUninstallWaitsUntilTheChildrenAreGone' envtest
+run waitfordelete-returns-at-once wait.go 'func (w *namedWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {' 'func (w *namedWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
+	return nil' 'TestHookOnlyWaiterAsksForItsObjectsByName|TestEnvtestUninstallWaitsUntilTheChildrenAreGone' envtest
 run hookonly-waiter-not-wrapped kube.go '	if err != nil || ws != kube.HookOnlyStrategy {' '	if true {' 'TestEnvtestUninstallWaitsUntilTheChildrenAreGone' envtest
 run timeout-defaulted wait.go '	if d <= 0 {
 		return ErrTimeoutRequired

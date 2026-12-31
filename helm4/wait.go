@@ -19,8 +19,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
@@ -381,34 +383,105 @@ func str(m map[string]any, k string) string {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// WaitForDelete under hookOnly
+// The waits under hookOnly
 // ---------------------------------------------------------------------------------------------------
 
-// deleteWaiter is hookOnly with a REAL WaitForDelete. Helm 4's hookOnly waiter (kube/statuswait.go,
+// namedWaiter is hookOnly with a REAL WaitForDelete. Helm 4's hookOnly waiter (kube/statuswait.go,
 // hookOnlyWaiter) returns nil from Wait, WaitWithJobs AND WaitForDelete, and only WatchUntilReady
 // does work. That last no-op is the gap: Helm 4 calls WaitForDelete for (1) a release's resources in
 // uninstall (action/uninstall.go:224) and (2) a hook deleted by policy, notably before-hook-creation
 // (action/hooks.go:207), so under hookOnly the uninstall returned with children still terminating, and
 // a hook Job recreated under the same name raced the old one. Helm 3 waited for both.
 //
-// This waiter keeps hookOnly's behaviour for everything else and sends WaitForDelete to a status
-// watcher built with the same options (context, readers) on first use, so a hookOnly operation that
-// never deletes builds nothing extra.
-type deleteWaiter struct {
+// Both waits ask for one object at a time, by name, as Helm 3 did. Helm 4 lists and watches the object's
+// whole kind in the namespace, which a caller whose role names its objects may not do: the first hook whose
+// kind it cannot list then fails the operation (core-provider#734).
+//
+// Everything else stays hookOnly's: Wait and WaitWithJobs do nothing.
+type namedWaiter struct {
 	kube.Waiter
-	build func() (kube.Waiter, error)
-
-	once sync.Once
-	del  kube.Waiter
-	err  error
+	// build returns a status watcher that asks only for objects of this name.
+	build func(name string) (kube.Waiter, error)
 }
 
-func (w *deleteWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
-	w.once.Do(func() { w.del, w.err = w.build() })
-	if w.err != nil {
-		return fmt.Errorf("helm4: building the delete waiter: %w", w.err)
+func (w *namedWaiter) WatchUntilReady(resources kube.ResourceList, timeout time.Duration) error {
+	return w.each(resources, timeout, kube.Waiter.WatchUntilReady)
+}
+
+func (w *namedWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
+	return w.each(resources, timeout, kube.Waiter.WaitForDelete)
+}
+
+// each waits for one object after the other, all of them within timeout, and returns every error.
+func (w *namedWaiter) each(resources kube.ResourceList, timeout time.Duration, wait func(kube.Waiter, kube.ResourceList, time.Duration) error) error {
+	end := time.Now().Add(timeout)
+	var errs []error
+	for _, info := range resources {
+		one, err := w.build(info.Name)
+		if err != nil {
+			return fmt.Errorf("helm4: building the waiter for %q: %w", info.Name, err)
+		}
+		// Never zero: Helm reads that as its own default of 30 s.
+		errs = append(errs, wait(one, kube.ResourceList{info}, max(time.Until(end), time.Millisecond)))
 	}
-	return w.del.WaitForDelete(resources, timeout)
+	return errors.Join(errs...)
+}
+
+// namedClient is kc for requests about objects of one name.
+func namedClient(kc *kube.Client, name string) *kube.Client {
+	out := &kube.Client{Factory: namedFactory{Factory: kc.Factory, name: name}, Namespace: kc.Namespace}
+	out.SetLogger(kc.Logger().Handler())
+	return out
+}
+
+type namedFactory struct {
+	kube.Factory
+	name string
+}
+
+func (f namedFactory) DynamicClient() (dynamic.Interface, error) {
+	c, err := f.Factory.DynamicClient()
+	if err != nil {
+		return nil, err
+	}
+	return namedDynamic{c, f.name}, nil
+}
+
+type namedDynamic struct {
+	dynamic.Interface
+	name string
+}
+
+func (d namedDynamic) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	r := d.Interface.Resource(gvr)
+	return namedResources{namedResource{r, d.name}, r}
+}
+
+type namedResources struct {
+	namedResource
+	all dynamic.NamespaceableResourceInterface
+}
+
+func (r namedResources) Namespace(ns string) dynamic.ResourceInterface {
+	return namedResource{r.all.Namespace(ns), r.name}
+}
+
+type namedResource struct {
+	dynamic.ResourceInterface
+	name string
+}
+
+func (r namedResource) only(o metav1.ListOptions) metav1.ListOptions {
+	o.FieldSelector = fields.OneTermEqualSelector(metav1.ObjectNameField, r.name).String()
+	return o
+}
+
+func (r namedResource) List(ctx context.Context, o metav1.ListOptions) (*unstructured.UnstructuredList, error) {
+	return r.ResourceInterface.List(ctx, r.only(o))
+}
+
+func (r namedResource) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	return r.ResourceInterface.Watch(ctx, r.only(o))
 }
 
 // ---------------------------------------------------------------------------------------------------

@@ -380,6 +380,8 @@ type fakeWaiter struct {
 
 func (f *fakeWaiter) WaitForDelete(kube.ResourceList, time.Duration) error { f.deletes++; return f.err }
 
+func (f *fakeWaiter) WatchUntilReady(kube.ResourceList, time.Duration) error { return f.err }
+
 // hookOnlyNoop stands in for Helm's hookOnlyWaiter: it answers every wait with nil.
 type hookOnlyNoop struct{}
 
@@ -388,30 +390,28 @@ func (hookOnlyNoop) WaitWithJobs(kube.ResourceList, time.Duration) error    { re
 func (hookOnlyNoop) WatchUntilReady(kube.ResourceList, time.Duration) error { return nil }
 func (hookOnlyNoop) WaitForDelete(kube.ResourceList, time.Duration) error   { return nil }
 
-// TestHookOnlyWaiterGetsARealWaitForDelete: the enforcing client hands out, for hookOnly, a waiter
-// whose WaitForDelete is the status watcher's (built lazily, once) and not Helm's no-op; for the status
-// watcher itself it hands out Helm's waiter unchanged.
-func TestHookOnlyWaiterGetsARealWaitForDelete(t *testing.T) {
-	del := &fakeWaiter{err: errors.New("still there")}
-	built := 0
-	w := &deleteWaiter{Waiter: hookOnlyNoop{}, build: func() (kube.Waiter, error) { built++; return del, nil }}
-	if built != 0 {
-		t.Fatal("the delete waiter must be built on first use")
+// TestHookOnlyWaiterAsksForItsObjectsByName: both waits of hookOnly go to a status watcher for one name, and
+// the time limit is one for all objects.
+func TestHookOnlyWaiterAsksForItsObjectsByName(t *testing.T) {
+	list := kube.ResourceList{{Name: "a"}, {Name: "b"}}
+	var asked []string
+	still := &fakeWaiter{err: errors.New("still there")}
+	w := &namedWaiter{Waiter: hookOnlyNoop{}, build: func(name string) (kube.Waiter, error) { asked = append(asked, name); return still, nil }}
+	if err := w.WaitForDelete(list, time.Second); err == nil || strings.Count(err.Error(), "still there") != 2 {
+		t.Errorf("WaitForDelete = %v, want the answer for each object", err)
 	}
-	for i := 0; i < 2; i++ {
-		if err := w.WaitForDelete(nil, time.Second); err == nil || err.Error() != "still there" {
-			t.Errorf("WaitForDelete = %v, want the status watcher's answer", err)
-		}
+	if err := w.WatchUntilReady(list[:1], time.Second); !errors.Is(err, still.err) {
+		t.Errorf("WatchUntilReady = %v, want the status watcher's answer", err)
 	}
-	if built != 1 || del.deletes != 2 {
-		t.Errorf("built %d times, %d deletes: want 1 and 2", built, del.deletes)
+	if got := strings.Join(asked, " "); got != "a b a" || still.deletes != 2 {
+		t.Errorf("asked for %q with %d deletes, want a b a and 2", got, still.deletes)
 	}
-	if err := w.Wait(nil, time.Second); err != nil {
+	if err := w.Wait(list, time.Second); err != nil {
 		t.Errorf("Wait under hookOnly must stay a no-op: %v", err)
 	}
-	bad := &deleteWaiter{Waiter: hookOnlyNoop{}, build: func() (kube.Waiter, error) { return nil, errors.New("no mapper") }}
-	if err := bad.WaitForDelete(nil, time.Second); err == nil {
-		t.Error("a delete waiter that cannot be built must fail the wait, not return nil")
+	bad := &namedWaiter{Waiter: hookOnlyNoop{}, build: func(string) (kube.Waiter, error) { return nil, errors.New("no mapper") }}
+	if err := bad.WaitForDelete(list, time.Second); err == nil {
+		t.Error("a waiter that cannot be built must fail the wait, not return nil")
 	}
 }
 
