@@ -81,6 +81,10 @@ var terminalReadyReasons = []TerminalReason{
 	{"SpecChangeNoUpdateVerb", true},
 	{"SpecChangeOutsideCompareScope", true},
 	{"CorrelationTokenMissing", true},
+	// FieldsRefused: written by the composition-dynamic-controller on Helm 4 (unreleased) as Ready=False: the chart
+	// renders fields that the apiserver refuses because the served CRD does not declare them. It clears only when the
+	// chart, the values or the CRD change. Its table has verdict "failed", clearance "indefinite".
+	{"FieldsRefused", true},
 	// Written by core-provider's CompositionDefinition controller as Ready=False (core-provider#834), split out of
 	// Unavailable because each is permanent: ChartUnreadable (the chart cannot be read or parsed),
 	// ScaledToZeroUndeclared (scaled to zero without a declaration), ControllerRolloutFailed (the composition
@@ -104,6 +108,11 @@ var terminalReadyReasons = []TerminalReason{
 	// values.schema.json must shrink (and the definition point at that version) or the definition must be deleted.
 	// Core-provider's table has it as verdict "failed", clearance "indefinite". Terminal only under Ready=False; not deliberate.
 	{"CompositionCRDTooLarge", true},
+	// SecretReferenceRefused: written by core-provider's CompositionDefinition and KubernetesTarget controllers as
+	// Ready=False since 2.13.201: a Secret or authn that a secretReferences setting does not let them use. It clears
+	// when the Secret, the target or the definition is corrected, or the setting is turned off. Core-provider's table
+	// has it as verdict "failed", clearance "indefinite". Terminal only under Ready=False; not deliberate.
+	{"SecretReferenceRefused", true},
 	// Not in the cdc's krateoEval: written by provider-runtime as Ready=False when the krateo.io/management-policy
 	// (ManagementPolicyInvalid) or krateo.io/deletion-policy (DeletionPolicyInvalid) annotation does not parse. The
 	// controller refuses to act until a person fixes the annotation, so a wait is waiting for nothing. It clears by

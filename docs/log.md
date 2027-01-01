@@ -9,6 +9,12 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2027-01-01 — conditions: FieldsRefused is terminal (behaviour change)**:
+  the composition-dynamic-controller will write it as Ready=False once it runs on Helm 4. `ready-reasons-tables.json` regenerated (`sha256:6e3396c7a5ab` to `sha256:be73abd25092`). Its table is not published yet, so the registry's cdc writer file does not declare the reason and the coverage check exempts it, until that file is re-pinned.
+
+- **2027-01-01 — conditions: SecretReferenceRefused is terminal (behaviour change)**:
+  core-provider writes it since 2.13.201 as Ready=False on CompositionDefinitions and KubernetesTargets, with verdict "failed". Under Ready=False every `IsTerminalReadyReason` caller, and helm4's wait, now stops on it. `ready-reasons-tables.json` regenerated (`sha256:bab6ecc7a648` to `sha256:6e3396c7a5ab`). The registry's core-provider CD writer file moves from 2.13.178 to 2.13.206.
+
 - **2027-01-01 — helm4: a hook is waited for by its name (fix)**:
   Under `WaitHookOnly`, Helm 4 listed and watched the hook's whole kind in the namespace. A caller whose role allows only names could not install such a chart. Now the wait asks for one object by name, as Helm 3 did. The wait for deleted objects (a hook before its next run, an uninstall's objects) reads each object by name, once a second: only NotFound counts as gone, and at the time limit every object left is named. `Client.EnforceKube` takes the operation's context.
 

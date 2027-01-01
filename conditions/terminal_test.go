@@ -7,12 +7,12 @@ import (
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 )
 
-// TestTerminalReadyReasonsAreThe38InTheTable pins the table's size, its two groups and a few bytes, so a
+// TestTerminalReadyReasonsAreThe40InTheTable pins the table's size, its two groups and a few bytes, so a
 // reason added to or dropped from the cdc's krateoEval has to be changed here too.
-func TestTerminalReadyReasonsAreThe38InTheTable(t *testing.T) {
+func TestTerminalReadyReasonsAreThe40InTheTable(t *testing.T) {
 	all := conditions.TerminalReadyReasons()
-	if len(all) != 38 {
-		t.Fatalf("%d terminal reasons, want 38: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus DispatchedButNotObserved (converging, a later observe clears it, plumbing#287), minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851), plus ChartDigestNotEnforceable (core-provider#846), plus CompositionCRDTooLarge (core-provider#880), plus PaginationNotWalkable (oasgen-provider 1.24.0)", len(all))
+	if len(all) != 40 {
+		t.Fatalf("%d terminal reasons, want 40: the 29 krateoEval maps to childFailed at core-provider c1e32e00, minus DispatchedButNotObserved (converging, a later observe clears it, plumbing#287), minus CreateOutcomeUnknown (converging, bounded by unstructured-runtime v1.37.0), minus Unavailable (transient for every writer, core-provider#834), plus BlockedUntilSpecChange as a shared writer reason, plus ManagementPolicyInvalid and DeletionPolicyInvalid (provider-runtime), plus the five permanent CompositionDefinition causes (core-provider#834), plus ChildrenForbidden (core-provider#851), plus ChartDigestNotEnforceable (core-provider#846), plus CompositionCRDTooLarge (core-provider#880), plus PaginationNotWalkable (oasgen-provider 1.24.0), plus SecretReferenceRefused (core-provider 2.13.201), plus FieldsRefused (composition-dynamic-controller on Helm 4)", len(all))
 	}
 	needsFalse := 0
 	for _, r := range all {
@@ -20,8 +20,8 @@ func TestTerminalReadyReasonsAreThe38InTheTable(t *testing.T) {
 			needsFalse++
 		}
 	}
-	if needsFalse != 27 {
-		t.Errorf("%d reasons need Status=False, want 27 (11 hold under any non-True status)", needsFalse)
+	if needsFalse != 29 {
+		t.Errorf("%d reasons need Status=False, want 29 (11 hold under any non-True status)", needsFalse)
 	}
 }
 
@@ -136,10 +136,10 @@ func TestPolicyInvalidReasonsAreTerminalOnlyWhenReadyFalse(t *testing.T) {
 	}
 }
 
-// The five permanent CompositionDefinition causes (core-provider#834) are terminal only under Ready=False,
+// The permanent CompositionDefinition causes (core-provider#834 and later) are terminal only under Ready=False,
 // and are not deliberate.
 func TestCompositionDefinitionPermanentCausesAreTerminalOnlyWhenReadyFalse(t *testing.T) {
-	for _, r := range []string{"ChartUnreadable", "ScaledToZeroUndeclared", "ControllerRolloutFailed", "ControllerNotRunning", "ServedVersionRefused", "CompositionCRDTooLarge"} {
+	for _, r := range []string{"ChartUnreadable", "ScaledToZeroUndeclared", "ControllerRolloutFailed", "ControllerNotRunning", "ServedVersionRefused", "CompositionCRDTooLarge", "SecretReferenceRefused"} {
 		if !conditions.IsTerminalReadyReason("False", r) {
 			t.Errorf("False/%s must be terminal", r)
 		}
@@ -203,6 +203,23 @@ func TestCompositionCRDTooLargeIsTerminalOnlyWhenReadyFalse(t *testing.T) {
 	for _, status := range []string{"True", "False", "Unknown"} {
 		if conditions.IsDeliberateReadyReason(status, "CompositionCRDTooLarge") {
 			t.Errorf("%s/CompositionCRDTooLarge must not be deliberate", status)
+		}
+	}
+}
+
+// FieldsRefused is written by the composition-dynamic-controller as Ready=False: terminal only then, and not deliberate.
+func TestFieldsRefusedIsTerminalOnlyWhenReadyFalse(t *testing.T) {
+	if !conditions.IsTerminalReadyReason("False", "FieldsRefused") {
+		t.Error("False/FieldsRefused must be terminal")
+	}
+	for _, status := range []string{"True", "Unknown"} {
+		if conditions.IsTerminalReadyReason(status, "FieldsRefused") {
+			t.Errorf("%s/FieldsRefused must not be terminal", status)
+		}
+	}
+	for _, status := range []string{"True", "False", "Unknown"} {
+		if conditions.IsDeliberateReadyReason(status, "FieldsRefused") {
+			t.Errorf("%s/FieldsRefused must not be deliberate", status)
 		}
 	}
 }
