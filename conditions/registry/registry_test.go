@@ -10,13 +10,17 @@ import (
 	"github.com/krateo-platformops/plumbing/conditions"
 )
 
-// exemptions are table reasons that no single writer file owns.
+// exemptions are table reasons that no writer file declares.
 //
 // TerminalByDesign is a convention any child declares explicitly (see the ReasonTerminalByDesign
 // comment in conditions/conditions.go): the child chooses to rest at Ready=False and says so with
 // this reason, so it belongs to no one writer's table.
+//
+// FieldsRefused is temporary: its writer's table is not published yet, so there is no ref to pin. Once
+// the writer file declares it, this exemption is reported as stale and has to go.
 var exemptions = map[string]string{
 	conditions.ReasonTerminalByDesign: "a convention any child declares explicitly, not owned by one writer",
+	"FieldsRefused":                   "the composition-dynamic-controller's table that declares it is not published yet",
 }
 
 func liveTables() tables {
