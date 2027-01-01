@@ -23,6 +23,10 @@ type UserInfo struct {
 	// Principal is the kind of identity Username is. Empty on a token from
 	// an issuer that doesn't set it, and omitted from the token then.
 	Principal Principal `json:"principal,omitempty"`
+	// AccountHash says which account signed in, as a hash of the issuer and
+	// the account's id. Empty, and omitted from the token, on one that doesn't
+	// say.
+	AccountHash AccountHash `json:"account_hash,omitempty"`
 }
 
 // Actor is one link of RFC 8693's "act" claim (§4.1). Sub is the acting
@@ -121,6 +125,11 @@ type CreateTokenOptions struct {
 	// token, and only for the person's own sign-in: a token for somebody who acts
 	// for them states none.
 	AuthenticationMethods []string
+	// AccountHash is the "account_hash" claim: which account signed in, as
+	// NewAccountHash returns it. Empty leaves the claim out: the
+	// token's claims are then exactly what they were before the option existed.
+	// Anything but 64 lowercase hex characters is refused.
+	AccountHash AccountHash
 }
 
 // CreateToken generates a signed JWT token using the provided
@@ -151,6 +160,10 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 		return "", fmt.Errorf("principal must be empty or one of human, agent, controller, service, on the token and on every actor")
 	}
 
+	if opts.AccountHash != "" && !opts.AccountHash.wellFormed() {
+		return "", fmt.Errorf("account hash must be empty or 64 lowercase hex characters")
+	}
+
 	if opts.Duration <= 0 {
 		return "", fmt.Errorf("duration must be positive")
 	}
@@ -167,10 +180,11 @@ func CreateToken(opts CreateTokenOptions) (string, error) {
 
 	claims := KrateoClaims{
 		UserInfo: UserInfo{
-			Username:  opts.Username,
-			Groups:    opts.Groups,
-			Act:       opts.Act,
-			Principal: opts.Principal,
+			Username:    opts.Username,
+			Groups:      opts.Groups,
+			Act:         opts.Act,
+			Principal:   opts.Principal,
+			AccountHash: opts.AccountHash,
 		},
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    defaultISS,
