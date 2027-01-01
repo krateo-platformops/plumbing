@@ -893,6 +893,9 @@ type ListConfig struct {
 // --- Custom Interfaces ---
 // We duplicate the PostRenderer interface here so users can implement it
 // without importing the Helm SDK directly.
+//
+// helm4/engine runs it several times in one operation: on the text of the chart's objects, and on each hook alone. So
+// it has to return the same for the same input, and it cannot rely on seeing the whole chart.
 type PostRenderer interface {
 	// Run expects the rendered manifests and returns modified manifests
 	Run(renderedManifests *bytes.Buffer) (*bytes.Buffer, error)

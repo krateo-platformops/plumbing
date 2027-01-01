@@ -474,9 +474,7 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 			if re != nil {
 				return errors.Join(e, re)
 			}
-			if e == nil {
-				e = render.finish(r)
-			}
+			e = render.finish(r, e)
 			if record != nil {
 				record.finish(r)
 			}
@@ -638,10 +636,7 @@ func (c *client) install(ctx context.Context, namespace, releaseName, chartRef s
 		if rerr != nil {
 			return nil, errors.Join(err, rerr)
 		}
-		if err == nil {
-			err = render.finish(r)
-		}
-		return r, err
+		return r, render.finish(r, err)
 	}
 	var rel *release.Release
 	if cfg.RetryFailed {

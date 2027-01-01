@@ -18,6 +18,8 @@ import (
 	helmrelease "helm.sh/helm/v4/pkg/release"
 	release "helm.sh/helm/v4/pkg/release/v1"
 	"helm.sh/helm/v4/pkg/storage/driver"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // ownRender puts the caller's post-renderer, and the checks that come before the first write, around one install
@@ -41,13 +43,19 @@ import (
 // names the render: when that is another text than the one r completed, or r completed none, it is an error, and no
 // revision is stored, no hook has run and no object of the render is written.
 //
+// A refusal of fields is kept until the hooks are checked as well, so that it names every object at once. Until then
+// nothing is written. What Helm does between the render and creating the revision waits until all checks have passed:
+// it creates the release namespace, deletes the oldest revisions and marks a replaced one. Any other write answers
+// with the kept refusal.
+//
 // A dry run stores nothing; finish completes what it returns.
 type ownRender struct {
 	post helmconfig.PostRenderer // nil: nothing to add
-	// objects checks what is built from the render; raw is the text before post. hooks checks the hooks' texts:
-	// raw as the chart has them, texts completed.
+	// objects checks what is built from the render; raw is the text before post. An error that is a refusedFields is
+	// kept, any other ends the operation at once. hooks checks the hooks, whose completed texts are texts, and says
+	// what is refused of the whole render, kept included.
 	objects []func(list kube.ResourceList, raw string) error
-	hooks   func(raw, texts []string) error
+	hooks   func(hooks []*release.Hook, texts []string, kept refusedFields) (refusedFields, error)
 	kube    fullKube
 	crds    map[string]bool // the chart's crds/ files, which an install builds before it renders
 
@@ -55,6 +63,10 @@ type ownRender struct {
 	revisions map[[sha256.Size]byte]bool // the texts of the revisions that Helm has read
 	known     bool                       // the render is known
 	raw, text string                     // as Helm made it, and completed
+	kept      refusedFields              // what was refused so far
+	after     error                      // what a check said that came after the kept refusal
+	passed    bool                       // every check of the objects has passed, or refused fields only, which are kept
+	waiting   []func() error             // writes that wait until every check has passed
 	stored    bool                       // this operation's revision is stored
 }
 
@@ -136,14 +148,39 @@ func (r *ownRender) build(m string, validate bool) (kube.ResourceList, error) {
 
 func (r *ownRender) check(list kube.ResourceList, raw string) error {
 	for _, check := range r.objects {
-		if err := check(list, raw); err != nil {
+		err := check(list, raw)
+		var fields refusedFields
+		r.mu.Lock()
+		kept := len(r.kept) > 0
+		switch {
+		case errors.As(err, &fields):
+			r.kept, err = append(r.kept, fields...), nil
+		case err != nil && kept: // the fields are named first
+			r.after, err = errors.Join(r.after, err), nil
+		}
+		r.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}
+	r.mu.Lock()
+	r.passed = true
+	r.mu.Unlock()
 	return nil
 }
 
-// completeRelease puts the completed texts into rel, whose manifest is the render, and checks its hooks.
+// refusal is the kept refusal, or nil.
+func (r *ownRender) refusal() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stored || len(r.kept) == 0 {
+		return nil
+	}
+	return errors.Join(r.kept.Unwrap()...)
+}
+
+// completeRelease puts the completed texts into rel, whose manifest is the render, and checks its hooks. A kept
+// refusal ends here, with what the hooks add to it.
 func (r *ownRender) completeRelease(rel *release.Release) error {
 	r.mu.Lock()
 	known, raw := r.known, r.raw
@@ -168,18 +205,27 @@ func (r *ownRender) completeRelease(rel *release.Release) error {
 		r.mu.Unlock()
 	}
 	hooks := make([]string, 0, len(rel.Hooks))
-	raws := make([]string, 0, len(rel.Hooks))
 	for _, h := range rel.Hooks {
 		text, err := r.complete(strings.TrimRightFunc(h.Manifest, unicode.IsSpace))
 		if err != nil {
 			return fmt.Errorf("the hook %s: %w", h.Path, err)
 		}
-		raws, hooks = append(raws, h.Manifest), append(hooks, text)
+		hooks = append(hooks, text)
 	}
-	if r.hooks != nil && len(hooks) > 0 {
-		if err := r.hooks(raws, hooks); err != nil {
+	if r.hooks != nil {
+		refused, err := r.hooks(rel.Hooks, hooks, r.kept)
+		if err != nil {
 			return err
 		}
+		r.mu.Lock()
+		r.kept = refused
+		r.mu.Unlock()
+	}
+	if err := r.refusal(); err != nil {
+		return err
+	}
+	if r.after != nil {
+		return r.after
 	}
 	rel.Manifest = r.text
 	for i, h := range rel.Hooks {
@@ -188,19 +234,45 @@ func (r *ownRender) completeRelease(rel *release.Release) error {
 	return nil
 }
 
-// finish completes the release a dry run returns. A stored one is complete.
-func (r *ownRender) finish(rel *release.Release) error {
-	if rel == nil || r.isStored() {
-		return nil
+// finish ends the operation: rel and err are what Helm returned. A kept refusal comes before any error of Helm's,
+// which went on only because the refusal was kept. The release of a dry run is completed here.
+func (r *ownRender) finish(rel *release.Release, err error) error {
+	switch {
+	case r.isStored():
+		return err
+	case err == nil && rel != nil:
+		return r.completeRelease(rel)
 	}
-	return r.completeRelease(rel)
+	if refused := r.refusal(); refused != nil {
+		return refused
+	}
+	return err
 }
 
-// built says whether the objects Helm holds for the render m were built from the completed text.
+// built says whether the objects Helm holds for the render m were built from the completed text and have passed the
+// checks. When an old revision has the same text, completeRelease still has to run them.
 func (r *ownRender) built(m string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.known && m == r.raw || !r.known && headed(m) && r.revisions[sha256.Sum256([]byte(m))]
+	return r.passed && m == r.raw || !r.known && headed(m) && r.revisions[sha256.Sum256([]byte(m))]
+}
+
+// later keeps write until the revision is created, when ok, and says whether it did.
+func (r *ownRender) later(ok bool, write func() error) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stored || !ok {
+		return false
+	}
+	r.waiting = append(r.waiting, write)
+	return true
+}
+
+// rendered says whether the render was built and its objects are checked.
+func (r *ownRender) rendered() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.passed
 }
 
 // read keeps the texts of revisions that Helm reads.
@@ -253,6 +325,34 @@ func (k *renderKube) Build(reader io.Reader, validate bool) (kube.ResourceList, 
 	return k.r.build(string(b), validate)
 }
 
+// Create, Update and Delete are all the writes of Helm's kube client. Between the render and the revision, Helm
+// creates only the release namespace, and accepts one that exists. A crds/ file is written before the render.
+func (k *renderKube) Create(resources kube.ResourceList, options ...kube.ClientCreateOption) (*kube.Result, error) {
+	if k.r.later(k.r.rendered(), func() error {
+		if _, err := k.fullKube.Create(resources, options...); !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		return nil
+	}) {
+		return &kube.Result{Created: resources}, nil
+	}
+	return k.fullKube.Create(resources, options...)
+}
+
+func (k *renderKube) Update(original, target kube.ResourceList, options ...kube.ClientUpdateOption) (*kube.Result, error) {
+	if err := k.r.refusal(); err != nil {
+		return nil, err
+	}
+	return k.fullKube.Update(original, target, options...)
+}
+
+func (k *renderKube) Delete(resources kube.ResourceList, policy metav1.DeletionPropagation) (*kube.Result, []error) {
+	if err := k.r.refusal(); err != nil {
+		return nil, []error{err}
+	}
+	return k.fullKube.Delete(resources, policy)
+}
+
 type renderDriver struct {
 	driver.Driver
 	r *ownRender
@@ -293,6 +393,11 @@ func (d *renderDriver) Create(key string, x helmrelease.Releaser) error {
 	if err := d.r.completeRelease(rel); err != nil {
 		return err
 	}
+	for _, write := range d.r.waiting {
+		if err := write(); err != nil {
+			return err
+		}
+	}
 	if err := d.Driver.Create(key, rel); err != nil {
 		return err
 	}
@@ -300,4 +405,20 @@ func (d *renderDriver) Create(key string, x helmrelease.Releaser) error {
 	d.r.stored = true
 	d.r.mu.Unlock()
 	return nil
+}
+
+// Update before the revision is stored is the mark on the one it replaces.
+func (d *renderDriver) Update(key string, rel helmrelease.Releaser) error {
+	if d.r.later(true, func() error { return d.Driver.Update(key, rel) }) {
+		return nil
+	}
+	return d.Driver.Update(key, rel)
+}
+
+// Delete before the revision is stored makes room for it.
+func (d *renderDriver) Delete(key string) (helmrelease.Releaser, error) {
+	if d.r.later(true, func() error { _, err := d.Driver.Delete(key); return err }) {
+		return nil, nil
+	}
+	return d.Driver.Delete(key)
 }
