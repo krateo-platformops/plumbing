@@ -1,6 +1,7 @@
 package helm4
 
 import (
+	"context"
 	"sync"
 
 	"helm.sh/helm/v4/pkg/kube"
@@ -21,6 +22,8 @@ import (
 //     body of every apply.
 type enforcingKube struct {
 	kube.Interface
+	// ctx is the operation's: Helm hands its wait options on as functions that nobody else can read.
+	ctx        context.Context
 	force      bool
 	validation kube.FieldValidationDirective
 
@@ -81,7 +84,7 @@ func (k *enforcingKube) GetWaiterWithOptions(ws kube.WaitStrategy, opts ...kube.
 	if err != nil || ws != kube.HookOnlyStrategy {
 		return w, err
 	}
-	return &namedWaiter{Waiter: w, build: func(name string) (kube.Waiter, error) {
+	return &namedWaiter{Waiter: w, ctx: k.ctx, build: func(name string) (kube.Waiter, error) {
 		if kc, ok := k.Interface.(*kube.Client); ok {
 			return namedClient(kc, name).GetWaiterWithOptions(kube.StatusWatcherStrategy, opts...)
 		}

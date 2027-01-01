@@ -123,7 +123,7 @@ func TestSetLoggerReachesHelm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := c.newConfig("ns")
+	cfg, _, err := c.newConfig(context.Background(), "ns")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestSetLoggerReachesHelm(t *testing.T) {
 		t.Fatalf("handler saw %d records, want 1", n)
 	}
 	c.SetLogger(nil)
-	cfg, _, _ = c.newConfig("ns")
+	cfg, _, _ = c.newConfig(context.Background(), "ns")
 	cfg.Logger().Debug("probe")
 	if n != 1 {
 		t.Errorf("after SetLogger(nil) the handler still received records (%d)", n)

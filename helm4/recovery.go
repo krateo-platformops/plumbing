@@ -52,7 +52,7 @@ func RecoveryTarget(pending Revision, history []Revision) (target int, why strin
 // Refused: a release that is not pending, one whose latest revision is `uninstalling`
 // (ReasonUninstallingUnproven), and a target revision with hooks (ReasonHooksUnproven).
 func (c *Client) Recover(ctx context.Context, name string, o RecoverConfig) (int, error) {
-	cfg, _, err := c.newConfig(o.Namespace)
+	cfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return 0, err
 	}

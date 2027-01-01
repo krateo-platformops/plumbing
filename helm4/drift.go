@@ -77,7 +77,7 @@ func (c *Client) RepairDrift(ctx context.Context, name, ns string, m RenderedMan
 	if strings.TrimSpace(m.text) == "" {
 		return nil, ErrManifestRequired
 	}
-	cfg, ek, err := c.newConfig(ns)
+	cfg, ek, err := c.newConfig(ctx, ns)
 	if err != nil {
 		return nil, err
 	}

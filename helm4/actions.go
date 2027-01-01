@@ -257,7 +257,7 @@ func (c *Client) Install(ctx context.Context, name string, ch chart.Charter, val
 	if _, err := checkCharter(ch); err != nil {
 		return nil, err
 	}
-	cfg, _, err := c.newConfig(o.Namespace)
+	cfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func (c *Client) Install(ctx context.Context, name string, ch chart.Charter, val
 	// The probe gets its OWN configuration: Helm's dry run replaces the configuration's kube client with
 	// a printing one and its storage with an in-memory one, so a run on the real configuration would
 	// leave the real install writing nowhere while reporting success.
-	pcfg, _, err := c.newConfig(o.Namespace)
+	pcfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +313,7 @@ func (c *Client) preflightUpgrade(ctx context.Context, name string, ch chart.Cha
 	if _, err := checkCharter(ch); err != nil {
 		return nil, err
 	}
-	cfg, _, err := c.newConfig(o.Namespace)
+	cfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func (c *Client) preflightUpgrade(ctx context.Context, name string, ch chart.Cha
 	if err := refuseUninstalling(last); err != nil {
 		return nil, err
 	}
-	pcfg, _, err := c.newConfig(o.Namespace)
+	pcfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +361,7 @@ func (c *Client) runUpgrade(ctx context.Context, cfg *action.Configuration, name
 
 // Rollback restores revision o.Revision (0: the previous one). The revision's hooks refuse it.
 func (c *Client) Rollback(ctx context.Context, name string, o RollbackConfig) error {
-	cfg, _, err := c.newConfig(o.Namespace)
+	cfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return err
 	}
@@ -431,7 +431,7 @@ func (c *Client) result(r any, err error) (*helm.Release, error) {
 // child is Helm's own silent skip. Refused as everywhere: a release whose latest revision is
 // `uninstalling` (ReasonUninstallingUnproven) and one whose revision carries hooks (ReasonHooksUnproven).
 func (c *Client) Uninstall(ctx context.Context, name string, o UninstallConfig) error {
-	cfg, _, err := c.newConfig(o.Namespace)
+	cfg, _, err := c.newConfig(ctx, o.Namespace)
 	if err != nil {
 		return err
 	}

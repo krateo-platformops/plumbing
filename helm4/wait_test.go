@@ -7,8 +7,13 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +26,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/cli-runtime/pkg/resource"
+	"k8s.io/client-go/rest"
 )
 
 func krateoCR(conds ...map[string]any) *unstructured.Unstructured {
@@ -374,11 +381,8 @@ func TestTimeoutIsMandatory(t *testing.T) {
 
 type fakeWaiter struct {
 	hookOnlyNoop
-	deletes int
-	err     error
+	err error
 }
-
-func (f *fakeWaiter) WaitForDelete(kube.ResourceList, time.Duration) error { f.deletes++; return f.err }
 
 func (f *fakeWaiter) WatchUntilReady(kube.ResourceList, time.Duration) error { return f.err }
 
@@ -390,29 +394,135 @@ func (hookOnlyNoop) WaitWithJobs(kube.ResourceList, time.Duration) error    { re
 func (hookOnlyNoop) WatchUntilReady(kube.ResourceList, time.Duration) error { return nil }
 func (hookOnlyNoop) WaitForDelete(kube.ResourceList, time.Duration) error   { return nil }
 
-// TestHookOnlyWaiterAsksForItsObjectsByName: both waits of hookOnly go to a status watcher for one name, and
-// the time limit is one for all objects.
+// TestHookOnlyWaiterAsksForItsObjectsByName: a hook goes to a status watcher for one name, and nothing is
+// waited for once the time is over.
 func TestHookOnlyWaiterAsksForItsObjectsByName(t *testing.T) {
 	list := kube.ResourceList{{Name: "a"}, {Name: "b"}}
 	var asked []string
 	still := &fakeWaiter{err: errors.New("still there")}
 	w := &namedWaiter{Waiter: hookOnlyNoop{}, build: func(name string) (kube.Waiter, error) { asked = append(asked, name); return still, nil }}
-	if err := w.WaitForDelete(list, time.Second); err == nil || strings.Count(err.Error(), "still there") != 2 {
-		t.Errorf("WaitForDelete = %v, want the answer for each object", err)
+	if err := w.WatchUntilReady(list, time.Second); !errors.Is(err, still.err) || strings.Count(err.Error(), "still there") != 2 {
+		t.Errorf("WatchUntilReady = %v, want the status watcher's answer for each object", err)
 	}
-	if err := w.WatchUntilReady(list[:1], time.Second); !errors.Is(err, still.err) {
-		t.Errorf("WatchUntilReady = %v, want the status watcher's answer", err)
-	}
-	if got := strings.Join(asked, " "); got != "a b a" || still.deletes != 2 {
-		t.Errorf("asked for %q with %d deletes, want a b a and 2", got, still.deletes)
+	if got := strings.Join(asked, " "); got != "a b" {
+		t.Errorf("asked for %q, want a b", got)
 	}
 	if err := w.Wait(list, time.Second); err != nil {
 		t.Errorf("Wait under hookOnly must stay a no-op: %v", err)
 	}
+	var cancel context.CancelFunc
+	w.ctx, cancel = context.WithCancel(context.Background())
+	cancel()
+	asked = nil
+	if err := w.WatchUntilReady(list, time.Second); !errors.Is(err, context.Canceled) || len(asked) != 0 {
+		t.Errorf("after the cancellation: %v, asked for %v, want an error and no question", err, asked)
+	}
 	bad := &namedWaiter{Waiter: hookOnlyNoop{}, build: func(string) (kube.Waiter, error) { return nil, errors.New("no mapper") }}
-	if err := bad.WaitForDelete(list, time.Second); err == nil {
+	if err := bad.WatchUntilReady(list, time.Second); err == nil {
 		t.Error("a waiter that cannot be built must fail the wait, not return nil")
 	}
+}
+
+// deleteList is one ConfigMap per name, read from a server that answers with codes: per name, the status
+// of each request in turn, the last one for good.
+func deleteList(t *testing.T, codes map[string][]int) (kube.ResourceList, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, r.Method+" "+r.URL.RequestURI())
+		name := path.Base(r.URL.Path)
+		code := codes[name][0]
+		if len(codes[name]) > 1 {
+			codes[name] = codes[name][1:]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		if code == http.StatusOK {
+			fmt.Fprintf(w, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":%q,"deletionTimestamp":"2027-01-01T00:00:00Z","finalizers":["example.com/held"]}}`, name)
+			return
+		}
+		reason := map[int]metav1.StatusReason{404: metav1.StatusReasonNotFound, 403: metav1.StatusReasonForbidden}[code]
+		fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":%q,"code":%d,"message":"answer %d"}`, reason, code, code)
+	}))
+	t.Cleanup(srv.Close)
+	gv := schema.GroupVersion{Version: "v1"}
+	rc, err := rest.RESTClientFor(&rest.Config{Host: srv.URL, APIPath: "/api", ContentConfig: rest.ContentConfig{
+		GroupVersion: &gv, NegotiatedSerializer: resource.UnstructuredPlusDefaultContentConfig().NegotiatedSerializer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(codes))
+	for n := range codes {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var list kube.ResourceList
+	for _, n := range names {
+		list = append(list, &resource.Info{Client: rc, Namespace: "ns", Name: n, Mapping: &meta.RESTMapping{
+			Resource: gv.WithResource("configmaps"), GroupVersionKind: gv.WithKind("ConfigMap"), Scope: meta.RESTScopeNamespace}})
+	}
+	return list, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), asked...) }
+}
+
+func TestWaitForDelete(t *testing.T) {
+	defer func(d time.Duration) { deletePoll = d }(deletePoll)
+	deletePoll = 10 * time.Millisecond
+	wait := func(ctx context.Context, l kube.ResourceList, d time.Duration) error {
+		return (&namedWaiter{Waiter: hookOnlyNoop{}, ctx: ctx}).WaitForDelete(l, d)
+	}
+	bg := context.Background()
+
+	t.Run("until each is gone, asking only for what is left", func(t *testing.T) {
+		list, asked := deleteList(t, map[string][]int{"a": {404}, "b": {200, 200, 404}})
+		if err := wait(bg, list, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		a, b := "GET /api/v1/namespaces/ns/configmaps/a", "GET /api/v1/namespaces/ns/configmaps/b"
+		if got, want := strings.Join(asked(), "\n"), strings.Join([]string{a, b, b, b}, "\n"); got != want {
+			t.Errorf("asked:\n%s\nwant:\n%s", got, want)
+		}
+	})
+	t.Run("every object left is named at the time limit", func(t *testing.T) {
+		list, _ := deleteList(t, map[string][]int{"a": {200}, "b": {404}, "c": {200}})
+		we := waitErrorOf(wait(bg, list, 200*time.Millisecond))
+		if we == nil || we.Phase != WaitPhaseDelete || !we.TimedOut ||
+			strings.Join(we.Resources, " ") != "ConfigMap/ns/a (Terminating) ConfigMap/ns/c (Terminating)" {
+			t.Errorf("got %+v, want a and c after a timeout", we)
+		}
+	})
+	t.Run("a refused read is an error, at once", func(t *testing.T) {
+		list, asked := deleteList(t, map[string][]int{"a": {403}, "b": {200, 404}})
+		start := time.Now()
+		err := wait(bg, list, time.Minute)
+		if err == nil || !strings.Contains(err.Error(), "ConfigMap/ns/a") || strings.Contains(err.Error(), "ConfigMap/ns/b") {
+			t.Errorf("err = %v, want one that names a only", err)
+		}
+		if time.Since(start) > 30*time.Second || len(asked()) != 3 {
+			t.Errorf("%d requests in %s, want 3 without waiting for the time limit", len(asked()), time.Since(start))
+		}
+	})
+	t.Run("a failed read is asked again", func(t *testing.T) {
+		list, _ := deleteList(t, map[string][]int{"a": {500, 404}})
+		if err := wait(bg, list, time.Minute); err != nil {
+			t.Errorf("gone at the second look: %v", err)
+		}
+		list, _ = deleteList(t, map[string][]int{"a": {500}})
+		if we := waitErrorOf(wait(bg, list, 200*time.Millisecond)); we == nil || len(we.Resources) != 1 {
+			t.Errorf("never answered: %+v, want an error that names the object", we)
+		}
+	})
+	t.Run("a cancelled operation ends the wait", func(t *testing.T) {
+		list, _ := deleteList(t, map[string][]int{"a": {200}})
+		ctx, cancel := context.WithCancel(bg)
+		time.AfterFunc(50*time.Millisecond, cancel)
+		err := wait(ctx, list, time.Minute)
+		if we := waitErrorOf(err); !errors.Is(err, context.Canceled) || we == nil || we.TimedOut {
+			t.Errorf("err = %v, want the cancellation and the object's name", err)
+		}
+	})
 }
 
 // TestWaitErrorOf parses Helm 4's status-waiter wording (pinned against a real run by the envtests).

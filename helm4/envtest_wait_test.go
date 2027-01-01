@@ -320,7 +320,7 @@ func TestEnvtestUninstallWaitsUntilTheChildrenAreGone(t *testing.T) {
 // first and last instant it was seen pending.
 func pendingWindow(t *testing.T, c *Client, ns, name string, onPending func(first time.Time)) (first, left time.Time, final releasecommon.Status) {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}

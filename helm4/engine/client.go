@@ -675,7 +675,7 @@ func (c *client) newActionConfig(ctx context.Context, namespace string, restCfg 
 	if err := actionConfig.Init(clientGetter, namespace, driver); err != nil {
 		return nil, fmt.Errorf("failed to init action config: %w", err)
 	}
-	c.h4.EnforceKube(actionConfig)
+	c.h4.EnforceKube(ctx, actionConfig)
 	if c.reads != nil {
 		if inner, ok := actionConfig.KubeClient.(fullKube); ok {
 			c.reads.attach(actionConfig, inner)
