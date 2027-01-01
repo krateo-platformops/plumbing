@@ -486,7 +486,8 @@ func TestWaitForDelete(t *testing.T) {
 		}
 	})
 	t.Run("every object left is named at the time limit", func(t *testing.T) {
-		list, _ := deleteList(t, map[string][]int{"a": {200}, "b": {404}, "c": {200}})
+		// The last reads fail. They must not replace what is known.
+		list, _ := deleteList(t, map[string][]int{"a": {200}, "b": {404}, "c": {200, 500}})
 		we := waitErrorOf(wait(bg, list, 200*time.Millisecond))
 		if we == nil || we.Phase != WaitPhaseDelete || !we.TimedOut ||
 			strings.Join(we.Resources, " ") != "ConfigMap/ns/a (Terminating) ConfigMap/ns/c (Terminating)" {

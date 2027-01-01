@@ -472,9 +472,11 @@ func (w *namedWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Du
 			case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 				refused = append(refused, fmt.Errorf("helm4: cannot tell whether %s is gone: %w", objectName(o.info), err))
 				continue
-			case err != nil && ctx.Err() == nil:
-				o.status, o.msg = "Unknown", err.Error()
-			case err == nil:
+			case err != nil:
+				if o.status == "Unknown" { // else the last answer says more than a failed read
+					o.msg = err.Error()
+				}
+			default:
 				o.status, o.msg = "Current", "not marked for deletion"
 				if m, merr := meta.Accessor(obj); merr == nil && m.GetDeletionTimestamp() != nil {
 					o.status, o.msg = "Terminating", fmt.Sprintf("finalizers: %v", m.GetFinalizers())
