@@ -125,8 +125,15 @@ spec:
 					time.Sleep(100 * time.Millisecond)
 				}
 			}
-			if _, err := apply("v0-2-0", "control", `"spec":{"added":"z"}`); err == nil || !strings.Contains(err.Error(), c.refusal) {
-				t.Fatalf("control: the API server's answer to an apply at the new version: %v, want %q", err, c.refusal)
+			// The API server can answer with the CRD's previous versions for a moment after the update, also when v0-1-0 isn't
+			// served any more.
+			_, refused := apply("v0-2-0", "control", `"spec":{"added":"z"}`)
+			for i := 0; i < 100 && refused != nil && !strings.Contains(refused.Error(), c.refusal); i++ {
+				time.Sleep(100 * time.Millisecond)
+				_, refused = apply("v0-2-0", "control", `"spec":{"added":"z"}`)
+			}
+			if refused == nil || !strings.Contains(refused.Error(), c.refusal) {
+				t.Fatalf("control: the API server's answer to an apply at the new version: %v, want %q", refused, c.refusal)
 			}
 
 			cfg := &helmconfig.UpgradeConfig{ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"at": "v0-2-0"}}}
