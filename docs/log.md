@@ -12,6 +12,9 @@ timestamp: 2026-08-07T00:00:00Z
 - **2027-01-01 — conditions: FieldsRefused is terminal (behaviour change)**:
   the composition-dynamic-controller will write it as Ready=False once it runs on Helm 4. `ready-reasons-tables.json` regenerated (`sha256:6e3396c7a5ab` to `sha256:be73abd25092`). Its table is not published yet, so the registry's cdc writer file does not declare the reason and the coverage check exempts it, until that file is re-pinned.
 
+- **2027-01-01 — jwtutil: an optional `account_hash` claim (additive)**:
+  The token can say which account signed in, as a hash of the issuer and the account's id. `NewAccountHash(issuer, id)` returns the lowercase hex SHA-256 of the issuer, a line feed and the id, both exactly as given, or `""` when either is empty or contains a line feed. `CreateTokenOptions.AccountHash` signs it and refuses anything but 64 lowercase hex characters; empty leaves the claim out, and the token is what it was. `UserInfo.AccountHash` carries it back, `""` when the claim is missing or malformed: neither makes a token invalid. Anyone who knows an issuer and an id can compute the value. Tests in `jwtutil/accounthash_test.go`. Minor release.
+
 - **2027-01-01 — conditions: SecretReferenceRefused is terminal (behaviour change)**:
   core-provider writes it since 2.13.201 as Ready=False on CompositionDefinitions and KubernetesTargets, with verdict "failed". Under Ready=False every `IsTerminalReadyReason` caller, and helm4's wait, now stops on it. `ready-reasons-tables.json` regenerated (`sha256:bab6ecc7a648` to `sha256:6e3396c7a5ab`). The registry's core-provider CD writer file moves from 2.13.178 to 2.13.206.
 
