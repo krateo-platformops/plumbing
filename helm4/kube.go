@@ -1,6 +1,7 @@
 package helm4
 
 import (
+	"context"
 	"sync"
 
 	"helm.sh/helm/v4/pkg/kube"
@@ -21,6 +22,8 @@ import (
 //     body of every apply.
 type enforcingKube struct {
 	kube.Interface
+	// ctx is the operation's: Helm hands its wait options on as functions that nobody else can read.
+	ctx        context.Context
 	force      bool
 	validation kube.FieldValidationDirective
 
@@ -68,8 +71,8 @@ func (k *enforcingKube) Update(original, target kube.ResourceList, options ...ku
 
 // GetWaiterWithOptions keeps Helm's wait options reachable through the wrapper: the actions look for
 // kube.InterfaceWaitOptions with a type assertion, which an embedded kube.Interface does not satisfy.
-// Under hookOnly it also gives the waiter the real WaitForDelete Helm's hookOnly waiter lacks
-// (deleteWaiter).
+// Under hookOnly the waiter asks for its objects by name, and has the real WaitForDelete Helm's lacks
+// (namedWaiter).
 func (k *enforcingKube) GetWaiterWithOptions(ws kube.WaitStrategy, opts ...kube.WaitOption) (kube.Waiter, error) {
 	get := func(s kube.WaitStrategy) (kube.Waiter, error) {
 		if w, ok := k.Interface.(kube.InterfaceWaitOptions); ok {
@@ -81,5 +84,10 @@ func (k *enforcingKube) GetWaiterWithOptions(ws kube.WaitStrategy, opts ...kube.
 	if err != nil || ws != kube.HookOnlyStrategy {
 		return w, err
 	}
-	return &deleteWaiter{Waiter: w, build: func() (kube.Waiter, error) { return get(kube.StatusWatcherStrategy) }}, nil
+	return &namedWaiter{Waiter: w, ctx: k.ctx, build: func(name string) (kube.Waiter, error) {
+		if kc, ok := k.Interface.(*kube.Client); ok {
+			return namedClient(kc, name).GetWaiterWithOptions(kube.StatusWatcherStrategy, opts...)
+		}
+		return get(kube.StatusWatcherStrategy)
+	}}, nil
 }

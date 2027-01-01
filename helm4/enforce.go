@@ -35,9 +35,11 @@ const (
 func Refuse(reason Reason, format string, args ...any) error { return refuse(reason, format, args...) }
 
 // EnforceKube wraps cfg's kube client so that everything an action sends through it is a server-side
-// apply under the Client's rules. Call it right after cfg.Init.
-func (c *Client) EnforceKube(cfg *action.Configuration) {
+// apply under the Client's rules. Call it right after cfg.Init, with the context of the operation that
+// cfg is for: cancelling it ends the wait for deleted objects.
+func (c *Client) EnforceKube(ctx context.Context, cfg *action.Configuration) {
 	cfg.KubeClient = &enforcingKube{
+		ctx:        ctx,
 		Interface:  cfg.KubeClient,
 		force:      c.forceConflicts,
 		validation: kube.FieldValidationDirective(c.validation),

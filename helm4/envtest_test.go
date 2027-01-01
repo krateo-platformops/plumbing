@@ -96,7 +96,7 @@ func TestEnvtestEveryMutatingPathAppliesServerSide(t *testing.T) {
 
 func clearApplyMethod(t *testing.T, c *Client, ns, name string) {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestEnvtestHooksAreRefusedBeforeAnyWrite(t *testing.T) {
 	if r, ok := RefusedReason(err); !ok || r != ReasonHooksUnproven {
 		t.Fatalf("Install of a hooked chart = %v", err)
 	}
-	cfg, _, _ := c.newConfig(ns)
+	cfg, _, _ := c.newConfig(bg, ns)
 	if r, err := latest(cfg, "fresh"); err != nil || r != nil {
 		t.Errorf("a refused install left a release record: %v %v", r, err)
 	}
@@ -191,7 +191,7 @@ func refusedWith(err error, want Reason) bool {
 
 func withHook(t *testing.T, c *Client, ns, name string, rev int) {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}
