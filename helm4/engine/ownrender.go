@@ -67,6 +67,7 @@ type ownRender struct {
 	after     error                      // what a check said that came after the kept refusal
 	passed    bool                       // every check of the objects has passed, or refused fields only, which are kept
 	waiting   []func() error             // writes that wait until every check has passed
+	old       []string                   // the keys of old revisions, whose deletion waits too
 	stored    bool                       // this operation's revision is stored
 }
 
@@ -398,6 +399,9 @@ func (d *renderDriver) Create(key string, x helmrelease.Releaser) error {
 			return err
 		}
 	}
+	if err := d.makeRoom(); err != nil {
+		return err
+	}
 	if err := d.Driver.Create(key, rel); err != nil {
 		return err
 	}
@@ -417,8 +421,29 @@ func (d *renderDriver) Update(key string, rel helmrelease.Releaser) error {
 
 // Delete before the revision is stored makes room for it.
 func (d *renderDriver) Delete(key string) (helmrelease.Releaser, error) {
-	if d.r.later(true, func() error { _, err := d.Driver.Delete(key); return err }) {
+	d.r.mu.Lock()
+	wait := !d.r.stored
+	if wait {
+		d.r.old = append(d.r.old, key)
+	}
+	d.r.mu.Unlock()
+	if wait {
 		return nil, nil
 	}
 	return d.Driver.Delete(key)
+}
+
+// makeRoom deletes the old revisions as Helm's storage does: it tries each one, and the first error counts, unless
+// it says that somebody else has deleted that revision already.
+func (d *renderDriver) makeRoom() error {
+	var first error
+	for _, key := range d.r.old {
+		if _, err := d.Driver.Delete(key); err != nil && first == nil {
+			first = fmt.Errorf("deleting the old revision %s: %w", key, err)
+		}
+	}
+	if errors.Is(first, driver.ErrReleaseNotFound) {
+		return nil
+	}
+	return first
 }

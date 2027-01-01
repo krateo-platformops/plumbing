@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -17,7 +18,10 @@ import (
 )
 
 // allWrites is a cluster and a storage that keep the order of what is written.
-type allWrites struct{ wrote []string }
+type allWrites struct {
+	wrote []string
+	fails map[string]error
+}
 
 type writesKube struct {
 	fullKube
@@ -29,6 +33,9 @@ func (k writesKube) Build(io.Reader, bool) (kube.ResourceList, error) { return n
 // Create finds the namespace there already, which Helm accepts.
 func (k writesKube) Create(kube.ResourceList, ...kube.ClientCreateOption) (*kube.Result, error) {
 	k.w.wrote = append(k.w.wrote, "cluster create")
+	if err := k.w.fails["cluster create"]; err != nil {
+		return nil, err
+	}
 	if len(k.w.wrote) == 1 {
 		return nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "namespaces"}, "n")
 	}
@@ -57,12 +64,12 @@ func (d writesDriver) Create(key string, _ helmrelease.Releaser) error {
 
 func (d writesDriver) Update(key string, _ helmrelease.Releaser) error {
 	d.w.wrote = append(d.w.wrote, "update "+key)
-	return nil
+	return d.w.fails["update "+key]
 }
 
 func (d writesDriver) Delete(key string) (helmrelease.Releaser, error) {
 	d.w.wrote = append(d.w.wrote, "delete "+key)
-	return nil, nil
+	return nil, d.w.fails["delete "+key]
 }
 
 // No way out of an operation loses a refusal that is kept until the hooks are checked, and none writes before that.
@@ -77,27 +84,34 @@ func TestAKeptRefusalIsNeverLost(t *testing.T) {
 		k *renderKube
 		d *renderDriver
 	}
+	room := func(o op) error { // as Helm does for an install that replaces a release
+		_ = o.d.Update("0", rel())
+		_, _ = o.d.Delete("1")
+		_, _ = o.d.Delete("2")
+		return o.d.Create("3", rel())
+	}
 	for name, c := range map[string]struct {
 		run     func(op) error
 		objects bool // the objects have a fault
 		hooks   bool // the hook has one
 		want    string
 		wrote   string
+		fails   map[string]error
 	}{
-		"creating the revision":   {func(o op) error { return o.d.Create("2", rel()) }, true, true, "the hook|an object", ""},
-		"only the objects":        {func(o op) error { return o.d.Create("2", rel()) }, true, false, "an object", ""},
-		"only the hook":           {func(o op) error { return o.d.Create("2", rel()) }, false, true, "the hook", ""},
-		"no fault":                {func(o op) error { return o.d.Create("2", rel()) }, false, false, "", "create 2"},
-		"a dry run":               {func(o op) error { return o.r.finish(rel(), nil) }, true, true, "the hook|an object", ""},
-		"helm ends with an error": {func(o op) error { return o.r.finish(nil, other) }, true, true, "an object", ""},
-		"no fault, helm's error":  {func(o op) error { return o.r.finish(nil, other) }, false, true, "another error", ""},
-		"helm ends with no error": {func(o op) error { return o.r.finish(nil, nil) }, true, true, "an object", ""},
+		"creating the revision":   {func(o op) error { return o.d.Create("2", rel()) }, true, true, "the hook|an object", "", nil},
+		"only the objects":        {func(o op) error { return o.d.Create("2", rel()) }, true, false, "an object", "", nil},
+		"only the hook":           {func(o op) error { return o.d.Create("2", rel()) }, false, true, "the hook", "", nil},
+		"no fault":                {func(o op) error { return o.d.Create("2", rel()) }, false, false, "", "create 2", nil},
+		"a dry run":               {func(o op) error { return o.r.finish(rel(), nil) }, true, true, "the hook|an object", "", nil},
+		"helm ends with an error": {func(o op) error { return o.r.finish(nil, other) }, true, true, "an object", "", nil},
+		"no fault, helm's error":  {func(o op) error { return o.r.finish(nil, other) }, false, true, "another error", "", nil},
+		"helm ends with no error": {func(o op) error { return o.r.finish(nil, nil) }, true, true, "an object", "", nil},
 		"a namespace, refused": {func(o op) error {
 			if _, err := o.k.Create(nil); err != nil {
 				return err
 			}
 			return o.d.Create("2", rel())
-		}, true, true, "the hook|an object", ""},
+		}, true, true, "the hook|an object", "", nil},
 		"a namespace, no fault": {func(o op) error {
 			if _, err := o.k.Create(nil); err != nil {
 				return err
@@ -107,16 +121,16 @@ func TestAKeptRefusalIsNeverLost(t *testing.T) {
 			}
 			_, err := o.k.Create(nil)
 			return err
-		}, false, false, "", "cluster create,create 2,cluster create"},
-		"a namespace, then helm's error": {func(o op) error { _, _ = o.k.Create(nil); return o.r.finish(nil, other) }, true, true, "an object", ""},
-		"an update of an object":         {func(o op) error { _, err := o.k.Update(nil, nil); return err }, true, true, "an object", ""},
-		"a deletion of an object":        {func(o op) error { _, errs := o.k.Delete(nil, ""); return errors.Join(errs...) }, true, true, "an object", ""},
-		"the error of the storage":       {func(o op) error { return o.r.finish(rel(), o.d.Create("2", rel())) }, true, true, "the hook|an object", ""},
+		}, false, false, "", "cluster create,create 2,cluster create", nil},
+		"a namespace, then helm's error": {func(o op) error { _, _ = o.k.Create(nil); return o.r.finish(nil, other) }, true, true, "an object", "", nil},
+		"an update of an object":         {func(o op) error { _, err := o.k.Update(nil, nil); return err }, true, true, "an object", "", nil},
+		"a deletion of an object":        {func(o op) error { _, errs := o.k.Delete(nil, ""); return errors.Join(errs...) }, true, true, "an object", "", nil},
+		"the error of the storage":       {func(o op) error { return o.r.finish(rel(), o.d.Create("2", rel())) }, true, true, "the hook|an object", "", nil},
 		"making room, refused": {func(o op) error {
 			_, _ = o.d.Delete("1")
 			_ = o.d.Update("0", rel())
 			return o.d.Create("2", rel())
-		}, false, true, "the hook", ""},
+		}, false, true, "the hook", "", nil},
 		"making room, no fault": {func(o op) error {
 			_, _ = o.d.Delete("1")
 			_ = o.d.Update("0", rel())
@@ -125,9 +139,18 @@ func TestAKeptRefusalIsNeverLost(t *testing.T) {
 			}
 			_, _ = o.d.Delete("3")
 			return o.d.Update("2", rel())
-		}, false, false, "", "delete 1,update 0,create 2,delete 3,update 2"},
+		}, false, false, "", "update 0,delete 1,create 2,delete 3,update 2", nil},
+		// What Helm's storage ignores while it makes room, and what it does not.
+		"making room, the revision is gone": {room, false, false, "", "update 0,delete 1,delete 2,create 3",
+			map[string]error{"delete 1": fmt.Errorf("gone: %w", driver.ErrReleaseNotFound)}},
+		"making room, another error": {room, false, false, "deleting the old revision 1: another error", "update 0,delete 1,delete 2",
+			map[string]error{"delete 1": other}},
+		"the replaced revision is gone": {room, false, false, driver.ErrReleaseNotFound.Error(), "update 0",
+			map[string]error{"update 0": driver.ErrReleaseNotFound}},
+		"the namespace, another error": {func(o op) error { _, _ = o.k.Create(nil); return o.d.Create("3", rel()) }, false, false, "another error", "cluster create",
+			map[string]error{"cluster create": other}},
 	} {
-		w := &allWrites{}
+		w := &allWrites{fails: c.fails}
 		r := &ownRender{kube: writesKube{w: w}}
 		r.objects = []func(kube.ResourceList, string) error{func(kube.ResourceList, string) error {
 			if c.objects {
