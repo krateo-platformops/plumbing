@@ -19,6 +19,7 @@ import (
 	"github.com/krateo-platformops/plumbing/internal/envtestutil"
 	kubev3 "helm.sh/helm/v3/pkg/kube"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
@@ -27,6 +28,7 @@ import (
 type bothMajors struct {
 	v3, v4 helmconfig.Client
 	dyn    dynamic.Interface
+	cfg    *rest.Config
 }
 
 func newBothMajors(t *testing.T) *bothMajors {
@@ -66,7 +68,7 @@ func newBothMajors(t *testing.T) *bothMajors {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &bothMajors{v3: v3, v4: v4, dyn: dyn}
+	return &bothMajors{v3: v3, v4: v4, dyn: dyn, cfg: cfg}
 }
 
 const chartYAML = "apiVersion: v2\nname: c\nversion: 0.1.0\n"

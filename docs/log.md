@@ -9,6 +9,9 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2027-01-01 — helm4/engine: what a chart's templates rendered arrives unchanged (fix)**:
+  As soon as an action has a post-renderer, Helm 4 parses every document and writes it again through its YAML library, whatever the `PostRenderStrategy`. That added empty lines to a folded block (`>-`) with more-indented lines, so jq filters and CEL rules reached the cluster changed, and a release of Helm 3 got a new revision although nobody had touched it. The engine no longer gives Helm a post-renderer. `ownRender` completes Helm's text (the caller's post-renderer, then the checks) where Helm hands it to the Kubernetes client and to the storage, hooks included. It cuts the end of each document as Helm 3 did, so the stored text is the same with both majors. A render is known by its content, and creating the revision refuses a text that was not checked. The error of a refused render no longer begins with `error while running post render on files`; the typed errors are unchanged. A hook's fields are checked right before the revision is stored: on a direct first install a namespace of `CreateNamespace` can exist by then, as the files of `crds/` did before.
+
 - **2027-01-01 — conditions: FieldsRefused is terminal (behaviour change)**:
   the composition-dynamic-controller will write it as Ready=False once it runs on Helm 4. `ready-reasons-tables.json` regenerated (`sha256:6e3396c7a5ab` to `sha256:be73abd25092`). Its table is not published yet, so the registry's cdc writer file does not declare the reason and the coverage check exempts it, until that file is re-pinned.
 
