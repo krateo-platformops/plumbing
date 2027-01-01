@@ -125,8 +125,20 @@ spec:
 					time.Sleep(100 * time.Millisecond)
 				}
 			}
-			if _, err := apply("v0-2-0", "control", `"spec":{"added":"z"}`); err == nil || !strings.Contains(err.Error(), c.refusal) {
-				t.Fatalf("control: the API server's answer to an apply at the new version: %v, want %q", err, c.refusal)
+			// The API server goes on for a moment with the kind as it was before the update, at each version on its own:
+			// that the old one is gone does not say that the new one knows it. So the control waits, and writes nothing.
+			var answer error
+			for i := 0; i < 100; i++ {
+				_, answer = at("v0-2-0").Patch(ctx, "c", types.ApplyPatchType,
+					[]byte(`{"apiVersion":"example.io/v0-2-0","kind":"Cog","metadata":{"name":"c","namespace":"default"},"spec":{"added":"z"}}`),
+					metav1.PatchOptions{FieldManager: "control", DryRun: []string{metav1.DryRunAll}})
+				if answer != nil && strings.Contains(answer.Error(), c.refusal) {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if answer == nil || !strings.Contains(answer.Error(), c.refusal) {
+				t.Fatalf("control: the API server's answer to an apply at the new version: %v, want %q", answer, c.refusal)
 			}
 
 			cfg := &helmconfig.UpgradeConfig{ActionConfig: &helmconfig.ActionConfig{Values: map[string]any{"at": "v0-2-0"}}}
