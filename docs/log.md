@@ -9,6 +9,12 @@ timestamp: 2026-08-07T00:00:00Z
 
 # History (curated, newest first)
 
+- **2027-01-01 — conditions: FieldsRefused is terminal (behaviour change)**:
+  the composition-dynamic-controller will write it as Ready=False once it runs on Helm 4. `ready-reasons-tables.json` regenerated (`sha256:6e3396c7a5ab` to `sha256:be73abd25092`). Its table is not published yet, so the registry's cdc writer file does not declare the reason and the coverage check exempts it, until that file is re-pinned.
+
+- **2027-01-01 — conditions: SecretReferenceRefused is terminal (behaviour change)**:
+  core-provider writes it since 2.13.201 as Ready=False on CompositionDefinitions and KubernetesTargets, with verdict "failed". Under Ready=False every `IsTerminalReadyReason` caller, and helm4's wait, now stops on it. `ready-reasons-tables.json` regenerated (`sha256:bab6ecc7a648` to `sha256:6e3396c7a5ab`). The registry's core-provider CD writer file moves from 2.13.178 to 2.13.206.
+
 - **2026-12-29 — crdgen: what a then/else branch asks of the inside of an object is enforced (#325, stricter)**:
   `then: {properties: {caRef: {required: [name], properties: {name: {minLength: 1}}}}}` was dropped with a warning; now it is a rule of the CRD, at any depth. It reads the values as helm sees them (`Options.ValuesDefaults`), so the CRD is not stricter than helm. Each such property is a rule of its own: one that the apiserver refuses (cost, length, or the CRD's own default) is dropped alone, with a warning, and the rules from before stay as they were. A CRD generated again can get NEW RULES at the node that carries the `if`. A stored object that breaks one can then be refused at its next write, where so far only helm's rendering failed. A part that can't be expressed is still dropped and reported, now with its whole path (`property "caRef.name"`).
 
