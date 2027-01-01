@@ -105,7 +105,7 @@ func (c *Client) FieldManager() string { return c.fieldManager }
 
 // newConfig builds the action configuration of one operation in namespace ns, on the enforcing kube
 // client. The returned *enforcingKube is the one installed on it.
-func (c *Client) newConfig(ns string) (*action.Configuration, *enforcingKube, error) {
+func (c *Client) newConfig(ctx context.Context, ns string) (*action.Configuration, *enforcingKube, error) {
 	if ns == "" {
 		return nil, nil, errors.New("helm4: a namespace is required")
 	}
@@ -115,6 +115,7 @@ func (c *Client) newConfig(ns string) (*action.Configuration, *enforcingKube, er
 		return nil, nil, fmt.Errorf("helm4: initialising the action configuration: %w", err)
 	}
 	ek := &enforcingKube{
+		ctx:        ctx,
 		Interface:  cfg.KubeClient,
 		force:      c.forceConflicts,
 		validation: kube.FieldValidationDirective(c.validation),

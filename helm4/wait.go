@@ -19,8 +19,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/cli-runtime/pkg/resource"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
@@ -381,34 +384,186 @@ func str(m map[string]any, k string) string {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// WaitForDelete under hookOnly
+// The waits under hookOnly
 // ---------------------------------------------------------------------------------------------------
 
-// deleteWaiter is hookOnly with a REAL WaitForDelete. Helm 4's hookOnly waiter (kube/statuswait.go,
+// namedWaiter is hookOnly with a REAL WaitForDelete. Helm 4's hookOnly waiter (kube/statuswait.go,
 // hookOnlyWaiter) returns nil from Wait, WaitWithJobs AND WaitForDelete, and only WatchUntilReady
 // does work. That last no-op is the gap: Helm 4 calls WaitForDelete for (1) a release's resources in
 // uninstall (action/uninstall.go:224) and (2) a hook deleted by policy, notably before-hook-creation
 // (action/hooks.go:207), so under hookOnly the uninstall returned with children still terminating, and
 // a hook Job recreated under the same name raced the old one. Helm 3 waited for both.
 //
-// This waiter keeps hookOnly's behaviour for everything else and sends WaitForDelete to a status
-// watcher built with the same options (context, readers) on first use, so a hookOnly operation that
-// never deletes builds nothing extra.
-type deleteWaiter struct {
+// Both ask for their objects by name, as Helm 3 did. Helm 4 lists and watches the object's whole kind in
+// the namespace, which a caller whose role names its objects may not do: the first hook whose kind it
+// cannot list then fails the operation (core-provider#734). WaitForDelete does not go through Helm's
+// status watcher at all: for a Deployment that one reads the ReplicaSets, for a StatefulSet the Pods, and
+// it takes an object whose status it cannot read for gone.
+//
+// Everything else stays hookOnly's: Wait and WaitWithJobs do nothing.
+type namedWaiter struct {
 	kube.Waiter
-	build func() (kube.Waiter, error)
-
-	once sync.Once
-	del  kube.Waiter
-	err  error
+	// ctx is the operation's; nil means none.
+	ctx context.Context
+	// build returns a status watcher that asks only for objects of this name.
+	build func(name string) (kube.Waiter, error)
 }
 
-func (w *deleteWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
-	w.once.Do(func() { w.del, w.err = w.build() })
-	if w.err != nil {
-		return fmt.Errorf("helm4: building the delete waiter: %w", w.err)
+func (w *namedWaiter) context(timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx := w.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	return w.del.WaitForDelete(resources, timeout)
+	return context.WithTimeout(ctx, timeout)
+}
+
+// WatchUntilReady waits for one hook object after the other, all of them within timeout, and returns
+// every error. It stops at the first one that it has no time left for.
+func (w *namedWaiter) WatchUntilReady(resources kube.ResourceList, timeout time.Duration) error {
+	ctx, cancel := w.context(timeout)
+	defer cancel()
+	end, _ := ctx.Deadline()
+	var errs []error
+	for _, info := range resources {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, fmt.Errorf("helm4: hook object %s was not waited for: %w", objectName(info), err))...)
+		}
+		one, err := w.build(info.Name)
+		if err != nil {
+			return errors.Join(append(errs, fmt.Errorf("helm4: building the waiter for %q: %w", info.Name, err))...)
+		}
+		// Never zero: Helm reads that as its own default of 30 s.
+		errs = append(errs, one.WatchUntilReady(kube.ResourceList{info}, max(time.Until(end), time.Millisecond)))
+	}
+	return errors.Join(errs...)
+}
+
+// deletePoll is the pause between two looks at the objects that are still there.
+var deletePoll = time.Second
+
+// WaitForDelete reads each object by name until the API server says that it is not there. At the end of
+// timeout, or when the operation is cancelled, it names every object that is left, in the words of Helm's
+// own wait (waitErrorOf reads them). Only NotFound counts as gone. A refused read ends the wait for that
+// object with the refusal, because asking again would not change it; any other error is asked again.
+func (w *namedWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
+	ctx, cancel := w.context(timeout)
+	defer cancel()
+	type waited struct {
+		info        *resource.Info
+		status, msg string
+	}
+	var left []*waited
+	for _, info := range resources {
+		left = append(left, &waited{info, "Unknown", "not read yet"})
+	}
+	var refused []error
+	for {
+		var still []*waited
+		for i, o := range left {
+			if ctx.Err() != nil {
+				still = append(still, left[i:]...)
+				break
+			}
+			obj, err := o.info.Client.Get().NamespaceIfScoped(o.info.Namespace, o.info.Namespaced()).
+				Resource(o.info.Mapping.Resource.Resource).Name(o.info.Name).Do(ctx).Get()
+			switch {
+			case apierrors.IsNotFound(err):
+				continue
+			case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+				refused = append(refused, fmt.Errorf("helm4: cannot tell whether %s is gone: %w", objectName(o.info), err))
+				continue
+			case err != nil:
+				if o.status == "Unknown" { // else the last answer says more than a failed read
+					o.msg = err.Error()
+				}
+			default:
+				o.status, o.msg = "Current", "not marked for deletion"
+				if m, merr := meta.Accessor(obj); merr == nil && m.GetDeletionTimestamp() != nil {
+					o.status, o.msg = "Terminating", fmt.Sprintf("finalizers: %v", m.GetFinalizers())
+				}
+			}
+			still = append(still, o)
+		}
+		left = still
+		if len(left) == 0 {
+			return errors.Join(refused...)
+		}
+		select {
+		case <-ctx.Done():
+			errs := refused
+			for _, o := range left {
+				errs = append(errs, fmt.Errorf("resource %s still exists. status: %s, message: %s", objectName(o.info), o.status, o.msg))
+			}
+			return errors.Join(append(errs, ctx.Err())...)
+		case <-time.After(deletePoll):
+		}
+	}
+}
+
+// objectName is Kind/namespace/name, as Helm's waits write it.
+func objectName(info *resource.Info) string {
+	kind := ""
+	if info.Mapping != nil {
+		kind = info.Mapping.GroupVersionKind.Kind
+	}
+	return kind + "/" + info.Namespace + "/" + info.Name
+}
+
+// namedClient is kc for requests about objects of one name.
+func namedClient(kc *kube.Client, name string) *kube.Client {
+	out := &kube.Client{Factory: namedFactory{Factory: kc.Factory, name: name}, Namespace: kc.Namespace}
+	out.SetLogger(kc.Logger().Handler())
+	return out
+}
+
+type namedFactory struct {
+	kube.Factory
+	name string
+}
+
+func (f namedFactory) DynamicClient() (dynamic.Interface, error) {
+	c, err := f.Factory.DynamicClient()
+	if err != nil {
+		return nil, err
+	}
+	return namedDynamic{c, f.name}, nil
+}
+
+type namedDynamic struct {
+	dynamic.Interface
+	name string
+}
+
+func (d namedDynamic) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	r := d.Interface.Resource(gvr)
+	return namedResources{namedResource{r, d.name}, r}
+}
+
+type namedResources struct {
+	namedResource
+	all dynamic.NamespaceableResourceInterface
+}
+
+func (r namedResources) Namespace(ns string) dynamic.ResourceInterface {
+	return namedResource{r.all.Namespace(ns), r.name}
+}
+
+type namedResource struct {
+	dynamic.ResourceInterface
+	name string
+}
+
+func (r namedResource) only(o metav1.ListOptions) metav1.ListOptions {
+	o.FieldSelector = fields.OneTermEqualSelector(metav1.ObjectNameField, r.name).String()
+	return o
+}
+
+func (r namedResource) List(ctx context.Context, o metav1.ListOptions) (*unstructured.UnstructuredList, error) {
+	return r.ResourceInterface.List(ctx, r.only(o))
+}
+
+func (r namedResource) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	return r.ResourceInterface.Watch(ctx, r.only(o))
 }
 
 // ---------------------------------------------------------------------------------------------------

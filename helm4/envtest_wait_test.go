@@ -320,7 +320,7 @@ func TestEnvtestUninstallWaitsUntilTheChildrenAreGone(t *testing.T) {
 // first and last instant it was seen pending.
 func pendingWindow(t *testing.T, c *Client, ns, name string, onPending func(first time.Time)) (first, left time.Time, final releasecommon.Status) {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func sortedKeys(m map[string]bool) []string {
 // Krateo CR) once under hookOnly and once under the status watcher, and reports the read calls the
 // second sends and the first does not, then the calls of the delete wait. The sets are pinned: the
 // watcher LISTs and WATCHes every child kind, and the Deployment reader additionally LISTs the
-// ReplicaSets (and their Pods) of the Deployment's namespace. P1.8 checks chart-inspector's derived RBAC
+// ReplicaSets (and their Pods) of the Deployment's namespace. The delete wait only GETs each object. P1.8 checks chart-inspector's derived RBAC
 // against this list.
 func TestEnvtestWatcherReadsAreWhatTheClusterMustGrant(t *testing.T) {
 	c, ns := newTestClient(t)
@@ -533,7 +533,12 @@ func TestEnvtestWatcherReadsAreWhatTheClusterMustGrant(t *testing.T) {
 	del := rec.snapshot()
 	t.Logf("READ CALLS OF UNINSTALL UNDER hookOnly + the plumbing delete waiter: %v", sortedKeys(del))
 	for _, res := range []string{"apps/deployments", "/configmaps", "test.krateo.io/widgets"} {
-		requireWatched(t, "the delete wait", del, res)
+		if !del["get "+res] || del["list "+res] || del["watch "+res] || del["watch[sendInitialEvents] "+res] {
+			t.Errorf("the delete wait must read %s by name, and neither list nor watch it; it sent %v", res, sortedKeys(del))
+		}
+	}
+	if del["list apps/replicasets"] || del["list /pods"] {
+		t.Errorf("the delete wait must not read what a Deployment owns; it sent %v", sortedKeys(del))
 	}
 }
 

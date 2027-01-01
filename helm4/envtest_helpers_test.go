@@ -121,7 +121,7 @@ func hasOp(u *unstructured.Unstructured, manager string, op metav1.ManagedFields
 // lastRelease reads the latest stored revision through the Client's own storage configuration.
 func lastRelease(t *testing.T, c *Client, ns, name string) *releasev1.Release {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func csaUpgrade(t *testing.T, c *Client, ns, name, manager string, ch *chartv2.C
 // setStatus rewrites the latest revision's status in storage, to build a stuck or uninstalling record.
 func setStatus(t *testing.T, c *Client, ns, name string, st releasecommon.Status) {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ var waitHook = WaitHookOnly
 // record does not look like.
 func setRevStatus(t *testing.T, c *Client, ns, name string, rev int, st releasecommon.Status) {
 	t.Helper()
-	cfg, _, err := c.newConfig(ns)
+	cfg, _, err := c.newConfig(bg, ns)
 	if err != nil {
 		t.Fatal(err)
 	}
