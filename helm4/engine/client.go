@@ -444,8 +444,8 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 	err = c.retryOnStaleMapping(ctx, "upgrade", c.namespace, c.restConfig, cfg.ActionConfig,
 		func(ac *action.Configuration) error {
 			obs.attach(c, ac)
-			// The upgrade client AND the post-renderer are rebuilt per attempt, deliberately. The
-			// post-renderer closes over ac.KubeClient, which carries the RESTMapper — so reusing a
+			// The upgrade client AND the render's checks are rebuilt per attempt, deliberately. The
+			// checks close over ac.KubeClient, which carries the RESTMapper — so reusing a
 			// client built from the previous configuration would retry against the very mapper the
 			// reset was meant to replace, and the retry would fail identically while appearing to
 			// have happened.
@@ -453,7 +453,7 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 			if e := c.applyUpgradeConfig(ctx, upgradeClient, c.namespace, cfg); e != nil {
 				return e
 			}
-			upgradeClient.PostRenderer = c.checkedRender(cfg.PostRenderer, ac.KubeClient, cfg.ActionConfig)
+			render := c.ownRender(cfg.PostRenderer, ac.KubeClient, cfg.ActionConfig)
 
 			// core-provider#640: the revision stores what this upgrade applied, not its render. A dry
 			// run writes no revision and applies nothing, so it gets no record; nor does a client that can
@@ -466,10 +466,16 @@ func (c *client) Upgrade(ctx context.Context, releaseName, chartRef string, cfg 
 				}
 			}
 
+			if e := render.attachTo(ac, chart); e != nil {
+				return e
+			}
 			ri, e := upgradeClient.RunWithContext(ctx, releaseName, chart, cfg.Values)
 			r, re := v1Release(ri)
 			if re != nil {
 				return errors.Join(e, re)
+			}
+			if e == nil {
+				e = render.finish(r)
 			}
 			if record != nil {
 				record.finish(r)
@@ -594,7 +600,7 @@ func (c *client) install(ctx context.Context, namespace, releaseName, chartRef s
 	// action.Upgrade and action.Rollback set this from their own MaxHistory; action.Install has none.
 	// The configuration is built per operation, so this reaches no other one.
 	actionConfig.Releases.MaxHistory = cfg.MaxHistory
-	installClient.PostRenderer = c.checkedRender(cfg.PostRenderer, actionConfig.KubeClient, cfg.ActionConfig)
+	render := c.ownRender(cfg.PostRenderer, actionConfig.KubeClient, cfg.ActionConfig)
 
 	chart, err := c.loadChart(ctx, chartRef, c.buildGetterOpts(cfg.ActionConfig))
 	if err != nil {
@@ -623,16 +629,23 @@ func (c *client) install(ctx context.Context, namespace, releaseName, chartRef s
 	}
 
 	run := func(ctx context.Context) (*release.Release, error) {
+		// Here, after retryInstall has put its own parts on actionConfig: the render goes in front of them.
+		if err := render.attachTo(actionConfig, chart); err != nil {
+			return nil, err
+		}
 		ri, err := installClient.RunWithContext(ctx, chart, cfg.Values)
 		r, rerr := v1Release(ri)
 		if rerr != nil {
 			return nil, errors.Join(err, rerr)
 		}
+		if err == nil {
+			err = render.finish(r)
+		}
 		return r, err
 	}
 	var rel *release.Release
 	if cfg.RetryFailed {
-		rel, err = c.retryInstall(ctx, installClient, run, namespace, cfg, actionConfig)
+		rel, err = c.retryInstall(ctx, installClient, render, run, namespace, cfg, actionConfig)
 	} else {
 		rel, err = run(ctx)
 	}

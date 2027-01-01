@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -112,17 +111,13 @@ func (r *failedRetry) logf(format string, v ...interface{}) {
 	slog.Debug(fmt.Sprintf(format, v...))
 }
 
-// Run is a post-renderer that refuses a render which changes the pod template of a live Job, before
+// checkJobs refuses a render which changes the pod template of a live Job, before
 // helm writes the revision, runs a hook or applies an object (core-provider#403: the template is
 // immutable, so the attempt could never be applied).
-func (r *failedRetry) Run(rendered *bytes.Buffer) (*bytes.Buffer, error) {
-	target, err := r.kube.Build(bytes.NewReader(rendered.Bytes()), false)
-	if err != nil {
-		return rendered, fmt.Errorf("failed to build rendered manifests: %w", err)
-	}
+func (r *failedRetry) checkJobs(target kube.ResourceList, _ string) error {
 	current, err := r.kube.Build(strings.NewReader(r.baselineManifest), false)
 	if err != nil {
-		return rendered, fmt.Errorf("failed to build the failed revision's manifest: %w", err)
+		return fmt.Errorf("failed to build the failed revision's manifest: %w", err)
 	}
 	var targetJobs kube.ResourceList
 	for _, info := range target {
@@ -132,9 +127,9 @@ func (r *failedRetry) Run(rendered *bytes.Buffer) (*bytes.Buffer, error) {
 	}
 	live, _, _ := readLive(targetJobs)
 	if changed := classifyStoredJobs(current, targetJobs, live).templateChanged; len(changed) > 0 {
-		return rendered, fmt.Errorf("%w: %s", helmconfig.ErrJobTemplateChanged, strings.Join(changed, ", "))
+		return fmt.Errorf("%w: %s", helmconfig.ErrJobTemplateChanged, strings.Join(changed, ", "))
 	}
-	return rendered, nil
+	return nil
 }
 
 // attemptStarted reports whether helm has created this attempt's revision. Before it, helm's creates
@@ -435,13 +430,13 @@ func (d *retryDriver) Update(key string, r helmrelease.Releaser) error {
 }
 
 // retryInstall runs installClient as a retry of the release's failed revision.
-func (c *client) retryInstall(ctx context.Context, installClient *action.Install, run func(context.Context) (*release.Release, error), namespace string, cfg *helmconfig.InstallConfig, ac *action.Configuration) (*release.Release, error) {
+func (c *client) retryInstall(ctx context.Context, installClient *action.Install, render *ownRender, run func(context.Context) (*release.Release, error), namespace string, cfg *helmconfig.InstallConfig, ac *action.Configuration) (*release.Release, error) {
 	r, err := c.prepareRetryFailed(installClient.ReleaseName, namespace, cfg, ac)
 	if err != nil {
 		return nil, err
 	}
 	installClient.Replace = true
-	installClient.PostRenderer = postRendererChain{renderers: []helmconfig.PostRenderer{installClient.PostRenderer, r}}
+	render.objects = append(render.objects, r.checkJobs)
 	rel, err := run(ctx)
 	if err != nil {
 		if errors.Is(err, driver.ErrReleaseExists) {
