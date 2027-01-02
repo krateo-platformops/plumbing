@@ -117,3 +117,27 @@ func TestGet(t *testing.T) {
 		})
 	}
 }
+
+// The API server can serve a version with one kind before it serves the next kind of it.
+func TestGetAsksAgainAfterAnEmptyAnswer(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"}
+	asked, served := 0, plurals.Info{}
+	opts := plurals.GetOptions{
+		Cache: cache.NewTTL[string, plurals.Info](),
+		ResolverFunc: func(schema.GroupVersionKind) (plurals.Info, error) {
+			asked++
+			return served, nil
+		},
+	}
+
+	_, err := plurals.Get(gvk, opts)
+	assert.True(t, apierrors.IsNotFound(err), "the kind is not served yet: %v", err)
+
+	served = plurals.Info{Plural: "bars", Singular: "bar"}
+	for range 2 {
+		got, err := plurals.Get(gvk, opts)
+		assert.NoError(t, err)
+		assert.Equal(t, served, got)
+	}
+	assert.Equal(t, 2, asked, "asked again after the empty answer, and not after the good one")
+}

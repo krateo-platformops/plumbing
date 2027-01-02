@@ -53,7 +53,9 @@ func Get(gvk schema.GroupVersionKind, opts GetOptions) (Info, error) {
 			return Info{}, err
 		}
 
-		if opts.Cache != nil {
+		// An empty answer is not stored: the version can be served before the kind is, and the next call
+		// has to ask again.
+		if opts.Cache != nil && len(tmp.Plural) > 0 {
 			opts.Cache.Set(gvk.String(), tmp, time.Hour*48)
 		}
 	}
